@@ -1,0 +1,155 @@
+# Moderation Bot
+
+Production-oriented Discord moderation bot: Python 3.11+, discord.py 2.x, SQLite (aiosqlite), slash commands only.
+
+## Architecture
+
+| Layer | Files | Responsibility |
+|---|---|---|
+| Commands | `cogs/*.py` | One cog per feature; thin: validate → act on Discord → persist → log → reply |
+| Permissions | `config.py`, `core/permissions.py`, `core/checks.py` | Tiers → permission keys, DB grants, `@require_permission("key")` |
+| Cases | `core/cases.py` | Sequential per-guild case IDs, warnings, active mutes, audit trail (all transactional) |
+| Logging | `core/modlog.py` | Embeds to the log channel; never raises |
+| Scheduler | `core/scheduler.py` | Expires temporary mutes, renews permanent ones, catches up after downtime |
+| UI | `core/case_ui.py`, `core/appeal_ui.py`, `utils/pagination.py`, `utils/views.py` | Buttons, select menus, modals; owner-only, permission re-checked on click |
+| Storage | `database/` | Single serialised aiosqlite connection, `transaction()`, versioned migrations |
+
+Flow of a moderation command: global `defer` (3-second safety) → permission check → target validation (self / bot / server owner / role hierarchy / bot hierarchy / bot permissions) → per-target action guard (no double execution) → Discord API call → DB transaction → log embed → ephemeral reply. DMs are sent best-effort and retracted if the action then fails.
+
+Notes: `core/modlog.py` is named so to avoid clashing with Python's `logging`. Warnings are cases with `action='warn'`; removing one marks it revoked (history is kept).
+
+## Database
+
+`cases` (case_id unique per guild, target_id NULL for purge/slowmode, expires_at, active, JSON metadata) · `case_counters` (never reuses IDs) · `active_mutes` (NULL expiry = permanent) · `command_permissions` (role grants) · `guild_config` (log channel) · `case_audit` (every edit/revoke/delete, survives deletion) · `guild_settings` (channels / roles / categories) · `case_evidence` · `appeals` · `tickets` + `ticket_counters`. Schema version lives in `PRAGMA user_version`; add changes as `database/migrations/002_*.sql`.
+
+## Permission system
+
+Keys: `ban unban kick softban mute unmute purge slowmode warn warnings modlogs warnings.remove warnings.clear warnings.edit modlogs.edit modlogs.delete appeals ticket ticket.config config`.
+
+1. Put role IDs in `.env` (`ROLE_HEAD_ADMIN`, `ROLE_ADMINISTRATOR`, `ROLE_SENIOR_MODERATOR`, `ROLE_MODERATOR`, `ROLE_TRIAL_MODERATOR`, comma-separated).
+2. Change what a tier may do in `TIER_PERMISSIONS` in `config.py`.
+3. Runtime extras: `/config grant permission role`, `/config revoke`, `/config permissions`.
+
+`OWNER_ID` (and the server owner, unless `GUILD_OWNER_BYPASS=false`) bypass checks. Discord's Administrator permission grants nothing. Hierarchy: nobody can act on themselves, the bot, the server owner, or members whose top role is ≥ theirs (owner exempt); the bot's own top role must be above the target. Only the owner can grant `config`.
+
+Default tiers (highest first; each tier can do everything the ones below it can):
+
+| Tier | Adds |
+|---|---|
+| Head Administrator | everything, incl. `/config`, `modlogs.delete`, ticket setup |
+| Administrator | `ban`, `unban` |
+| Senior Moderator | `softban`, clear all warnings, edit case reasons |
+| Moderator | `kick`, `mute`/`unmute`, `purge`, `slowmode`, remove/edit warnings, appeals, `/ticket` staff commands |
+| Trial Moderator | `warn`, `/warnings`, `/modlogs`, `purge` |
+
+`/staff` posts the staff line-up (members grouped by their highest tier) for everyone to see; it has a 30-second cooldown per member.
+
+## Setup
+
+1. https://discord.com/developers/applications → **New Application** → copy the **Application ID** (`CLIENT_ID`).
+2. **Bot** tab → **Reset Token** (`DISCORD_TOKEN`) → enable **Server Members Intent** and **Message Content Intent** (both required; the latter is used to show the text of edited / deleted messages in the message log).
+3. Invite URL (scopes `bot applications.commands`; permissions: View Channels, Send Messages, Embed Links, Read Message History, Manage Messages, Manage Channels, Manage Threads, Attach Files, Kick Members, Ban Members, Moderate Members):
+   `https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&scope=bot+applications.commands&permissions=1391569529878`
+4. **Move the bot's role above every role it should moderate** (Server Settings → Roles).
+5. Install and configure:
+   ```
+   python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+   pip install -r requirements.txt
+   cp .env.example .env     # fill in token, client ID, OWNER_ID, role IDs
+   python bot.py
+   ```
+6. Commands are registered on start (`SYNC_COMMANDS=true`). With `DEV_GUILD_ID` set they appear instantly in that server; otherwise globally (up to ~1 hour). Don't mix both for the same server or commands show twice.
+7. In Discord run `/config logchannel #mod-logs`, then `/config view` to verify.
+
+Automated offline tests: `python -m unittest discover -s tests -v`
+
+## Test checklist
+
+- [ ] `/config view` shows the log channel and every bot permission as `yes`
+- [ ] `/ban` member (DM received; case + log embed; shows in `/modlogs`); `/ban` by ID of someone not in the server; banning an already-banned user is refused
+- [ ] `/unban <id>`: works; unbanned non-banned ID is refused; ban case becomes "Lifted"
+- [ ] `/kick`; `/softban` (user removed, messages deleted, NOT banned afterwards, DM received)
+- [ ] `/mute 10s`, `5m`, `1h`, `28d`; `29d` refused; `abc` refused; `permanent` works
+- [ ] `/mute 10m` then `/mute 5m` on the same member → they now have ~15m left (case shows "Extended"); a second `/mute` on a permanent mute is refused; a new `permanent` mute replaces a timed one
+- [ ] Mute expiry: `/mute 1m`, wait ≤ 90 s → timeout removed, automatic "Unmute" case + log entry
+- [ ] Restart bot during a mute; mute still tracked; one that expired while offline is closed on startup
+- [ ] Remove a timeout through Discord's member menu → "Mute removed outside the bot" log, permanent mute not re-applied
+- [ ] Permanent mute + leave/rejoin → mute re-applied
+- [ ] `/unmute` a muted member; unmuting a non-muted member gives a clear message
+- [ ] `/purge 10`, with `user`, with messages older than 14 days (not deleted), pinned messages skipped
+- [ ] `/slowmode 0s|5s|30s|1m|6h`; `7h` refused; other `channel`
+- [ ] `/warn` ×3 → DM, count; `/warnings` pages, open one, **Remove warning**, **Clear all** (confirm prompt)
+- [ ] `/modlogs`: Prev/Next, select a case, **Edit reason**, **Revoke/Restore** (warnings), **Delete**; each posts to the log; `/case 5`
+- [ ] A staff member without the role gets an ephemeral "no permission"; another user pressing your buttons is refused
+- [ ] Moderator cannot act on equal/higher role, themselves, the bot or the server owner
+- [ ] Bot role placed below target → clear hierarchy error + "failed" log entry
+- [ ] Remove the bot's Embed Links in the log channel → commands still work, reply warns that logging failed
+- [ ] DMs closed on target → action succeeds, reply says DM failed
+- [ ] Tickets: `/ticket log`, `/ticket support role:@Support`, `/ticket panel`; open one of each type with an alt account (private channel, form answers shown, staff role pinged); **Claim**, then **Close** -> transcript in the log + DM, channel deleted; a 4th open ticket is refused; `/ticket list`, `/ticket stats`, `/ticket forceclose` (inside a ticket and by number); delete a ticket channel by hand and check `/ticket list` no longer shows it
+- [ ] `/config grant` a role `warn`, test it; `/config revoke`
+- [ ] `/warn` with an image evidence: appears in the channel reply, the log channel and `/modlogs` (detail view)
+- [ ] `/warnings` -> open a warning -> **Edit reason** changes it and logs the edit
+- [ ] Punishment confirmations are normal channel messages (no "Dismiss message"); a denied command's error is private
+- [ ] `/logs messages` + `/logs members`: edit and delete a message, join/leave with an alt account
+- [ ] Stop and restart the bot: all cases/warnings/config still there
+
+## Deployment
+
+**Commands showing twice?** Discord keeps one list of commands per server and one global list. With `DEV_GUILD_ID` set the bot uses the per-server list and removes any leftover global commands on start-up; with it empty it uses the global list. Set the *same* `DEV_GUILD_ID` on your host (Railway: Variables) as in your local `.env`, redeploy once, then restart Discord (Ctrl+R).
+
+Linux systemd example (`/etc/systemd/system/modbot.service`):
+```
+[Unit]
+Description=Discord moderation bot
+After=network-online.target
+[Service]
+WorkingDirectory=/opt/moderation-bot
+ExecStart=/opt/moderation-bot/.venv/bin/python bot.py
+Restart=always
+RestartSec=5
+User=modbot
+[Install]
+WantedBy=multi-user.target
+```
+Back up `data/moderation.db` (SQLite WAL: use `sqlite3 data/moderation.db ".backup backup.db"`). Logs go to `logs/bot.log` (rotating). Once commands are registered you can set `SYNC_COMMANDS=false`. Keep `.env` out of git.
+
+## Evidence, avatars and replies
+
+* `/warn`, `/ban`, `/kick`, `/softban` and `/mute` accept up to three image attachments (`evidence`, `evidence_2`, `evidence_3`; PNG/JPG/GIF/WEBP, 8 MB each). They are stored under `data/evidence/` (back this folder up together with the database), posted with the case in the moderation log, and shown again in `/modlogs`, `/warnings` and `/case`. Deleting a case deletes its evidence.
+* Confirmations for punishments are posted publicly in the channel (`PUBLIC_REPLIES=true`); errors, `/modlogs`, `/warnings` and `/config` stay private. Set `PUBLIC_REPLIES=false` to make everything private again.
+* Embeds show the member's and moderator's profile pictures; DMs show the server icon.
+
+## Appeals
+
+1. A staff member with `config` runs `/channel appeals #appeals` (run it without a channel to turn appeals off).
+2. From then on every **ban** and **mute** DM has an **Appeal** button. The member fills in a short form (what happened, why it should be lifted, optional extra info) and it is posted in the appeals channel as an embed with **Accept**, **Deny** and **Punishment log** buttons.
+3. **Accept** unbans / unmutes the member (recorded as a normal unban / unmute case that mentions the appeal). **Deny** keeps the punishment. Both ask for an optional message that is sent to the member by DM, and both update the staff message so it can't be answered twice.
+4. **Punishment log** opens the member's `/modlogs` (needs `modlogs`).
+5. After a **denied** appeal the member can't appeal again for 14 days (`APPEAL_COOLDOWN_SECONDS` in `config.py`). One pending appeal per member; accepted appeals have no cooldown.
+
+Permissions: answering needs `appeals` (administrators and moderators by default). Accepting a ban appeal additionally needs `unban`, accepting a mute appeal needs `unmute`, so by default moderators can answer mute appeals and administrators both. The buttons keep working after restarts. Members who were punished *before* appeals were switched on have no button in their old DMs; the button always refers to the member's *current* ban / mute.
+
+## Tickets
+
+Setup (each command needs `ticket.config`, by default Head Administrators):
+
+1. `/ticket log #ticket-log` - opened / claimed / closed events and the transcripts go here (optional but recommended).
+2. `/ticket support`, `/ticket report`, `/ticket partner` - give each type its **staff role** (pinged, can see the ticket) and, optionally, its **category**. Run one without options to see its current settings; `reset: True` clears them.
+3. `/ticket category` - default category for types that have none of their own.
+4. `/ticket panel #channel` - posts the message with the **Support**, **Report a player** and **Partnership** buttons (custom `title` / `description` optional).
+
+How it works: a button opens a short form (different questions per type); submitting creates a private channel such as `support-0042` that only the member, that type's staff role and anyone with the `ticket` permission can see. Inside it, **Claim** (staff) marks who is handling it and **Close** (staff or the ticket owner, with an optional reason) saves a text transcript to the ticket log, DMs it to the member and deletes the channel after a few seconds. A member can have 3 open tickets at once (`TICKET_MAX_OPEN` in `config.py`).
+
+Staff commands (`ticket` permission: administrators and moderators by default): `/ticket list [status] [user]`, `/ticket stats` (open / closed, last 7 days, average time to close, tickets per type, most active claimers) and `/ticket forceclose [reason] [number]` (inside a ticket, or by number). The buttons keep working after restarts. A ticket channel that is deleted by hand is closed automatically so it doesn't count against the member's limit. The bot needs **Manage Channels** and **Attach Files** (see the invite URL); it does not need Manage Roles.
+
+## Event logs
+
+`/logs messages #channel` (edits, deletions, bulk deletions with a text file of the cached messages) and `/logs members #channel` (joins with account age, leaves with roles and any kick/ban case). Run the command without a channel to switch a log off; `/logs status` lists all log channels. Both need the `config` permission. Messages sent before the bot started can't show their old text.
+
+## Customising messages
+
+The appeal line at the bottom of member DMs comes from `APPEAL_TEXT` in `.env` (empty = hidden). Layout and wording of every embed live in `utils/embeds.py`.
+
+## Extending (automod)
+
+Add `automod/` with cogs that listen to events and call the same services: `bot.cases.create(action="automod_spam", ...)`, `bot.modlog.log_case(...)`, `bot.guard`, `core.checks`. Register them in `EXTENSIONS` in `bot.py`. `cases.action` is free text, so no migration is needed for new action types (add a label/colour in `utils/embeds.py`). Message-content filters will additionally need the Message Content intent.
