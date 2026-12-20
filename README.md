@@ -125,7 +125,7 @@ Back up `data/moderation.db` (SQLite WAL: use `sqlite3 data/moderation.db ".back
 2. From then on every **ban** and **mute** DM has an **Appeal** button. The member fills in a short form (what happened, why it should be lifted, optional extra info) and it is posted in the appeals channel as an embed with **Accept**, **Deny** and **Punishment log** buttons.
 3. **Accept** unbans / unmutes the member (recorded as a normal unban / unmute case that mentions the appeal). **Deny** keeps the punishment. Both ask for an optional message that is sent to the member by DM, and both update the staff message so it can't be answered twice.
 4. **Punishment log** opens the member's `/modlogs` (needs `modlogs`).
-5. After a **denied** appeal the member can't appeal again for 14 days (`APPEAL_COOLDOWN_SECONDS` in `config.py`). One pending appeal per member; accepted appeals have no cooldown.
+5. A **denied** appeal (including an automatic denial) is final for that ban / mute: it can never be appealed again. A newer ban / mute is a new punishment and can be appealed. One pending appeal per member.
 
 Permissions: answering needs `appeals` (administrators and moderators by default). Accepting a ban appeal additionally needs `unban`, accepting a mute appeal needs `unmute`, so by default moderators can answer mute appeals and administrators both. The buttons keep working after restarts. Members who were punished *before* appeals were switched on have no button in their old DMs; the button always refers to the member's *current* ban / mute.
 

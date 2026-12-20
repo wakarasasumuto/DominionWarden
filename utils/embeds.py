@@ -376,10 +376,20 @@ def appeal_embed(appeal: "Appeal", case: "Case | None", *, user: object | None =
 
 
 def appeal_result_dm(
-    guild: discord.Guild, appeal: "Appeal", *, accepted: bool, note: str | None, retry_at: int | None
+    guild: discord.Guild,
+    appeal: "Appeal",
+    *,
+    accepted: bool,
+    note: str | None,
+    auto_hours: int | None = None,
 ) -> discord.Embed:
-    """DM telling the member how staff decided."""
-    if accepted:
+    """DM telling the member how staff decided (``auto_hours`` set = nobody answered in time)."""
+    if auto_hours is not None and not accepted:
+        text = (
+            f"Nobody on the staff team of **{guild.name}** answered your {appeal.kind} appeal within "
+            f"{auto_hours} hours, so it was denied automatically and your {appeal.kind} stays in place."
+        )
+    elif accepted:
         text = (
             f"You have been unbanned from **{guild.name}** and can rejoin the server."
             if appeal.kind == "ban"
@@ -396,8 +406,12 @@ def appeal_result_dm(
     embed.set_author(name=guild.name, icon_url=guild.icon.url if guild.icon else None)
     if note:
         embed.add_field(name="Message from staff", value=truncate(note, 1024), inline=False)
-    if not accepted and retry_at is not None:
-        embed.add_field(name="Appeal again", value=f"{ts(retry_at, 'f')} ({ts(retry_at, 'R')})", inline=False)
+    if not accepted:
+        embed.add_field(
+            name="Appealing again",
+            value=f"This {appeal.kind} can't be appealed again. If you are punished in the future, you can appeal that.",
+            inline=False,
+        )
     embed.set_footer(text=f"Appeal #{appeal.id}")
     return embed
 

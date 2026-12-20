@@ -1,10 +1,12 @@
-"""Appeals: storage, eligibility and the cooldown after a denial.
+"""Appeals: storage and eligibility.
 
 Rules enforced here (atomically, inside one transaction):
 
 * one *pending* appeal per member and server,
-* after a **denied** appeal the member must wait ``APPEAL_COOLDOWN_SECONDS`` (14 days),
-* each appeal can be decided exactly once.
+* a **denied** appeal is final for that punishment (its case): it can never be appealed again,
+  but a newer ban / mute (a new case) can be appealed normally,
+* each appeal can be decided exactly once,
+* a pending appeal nobody answers within ``APPEAL_AUTO_DENY_SECONDS`` (12 hours) is denied automatically.
 """
 from __future__ import annotations
 
@@ -16,7 +18,7 @@ from typing import Any, Literal
 
 import aiosqlite
 
-from config import APPEAL_COOLDOWN_SECONDS
+from config import APPEAL_AUTO_DENY_SECONDS
 from core.errors import ModerationError
 from database.manager import Database
 
@@ -65,12 +67,16 @@ class Appeal:
 
 
 class AppealService:
-    def __init__(self, db: Database, cooldown_seconds: int = APPEAL_COOLDOWN_SECONDS) -> None:
+    def __init__(
+        self,
+        db: Database,
+        auto_deny_seconds: int = APPEAL_AUTO_DENY_SECONDS,
+    ) -> None:
         self.db = db
-        self.cooldown_seconds = cooldown_seconds
+        self.auto_deny_seconds = auto_deny_seconds
 
     # ── eligibility ──────────────────────────────────────────────────
-    async def _check(self, q: Any, guild_id: int, user_id: int, now: int) -> None:
+    async def _check(self, q: Any, guild_id: int, user_id: int, case_id: int) -> None:
         """``q`` is a Database or a transaction Session (both have ``fetchone``)."""
         pending = await q.fetchone(
             "SELECT id FROM appeals WHERE guild_id = ? AND user_id = ? AND status = 'pending' LIMIT 1",
@@ -79,20 +85,18 @@ class AppealService:
         if pending is not None:
             raise ModerationError("You already have an appeal waiting for review. Please wait for the staff team to answer it.")
         denied = await q.fetchone(
-            "SELECT decided_at FROM appeals WHERE guild_id = ? AND user_id = ? AND status = 'denied' "
-            "ORDER BY decided_at DESC, id DESC LIMIT 1",
-            (guild_id, user_id),
+            "SELECT kind FROM appeals WHERE guild_id = ? AND user_id = ? AND case_id = ? AND status = 'denied' LIMIT 1",
+            (guild_id, user_id, case_id),
         )
-        if denied is not None and denied["decided_at"] is not None:
-            until = int(denied["decided_at"]) + self.cooldown_seconds
-            if until > now:
-                raise ModerationError(
-                    f"Your last appeal was denied. You can appeal again <t:{until}:R> (<t:{until}:f>)."
-                )
+        if denied is not None:
+            raise ModerationError(
+                f"Your appeal for this {denied['kind']} was denied, so it can't be appealed again. "
+                "If you are punished again in the future, you will be able to appeal that."
+            )
 
-    async def check(self, guild_id: int, user_id: int) -> None:
-        """Raise ``ModerationError`` (with a message for the member) if they may not appeal right now."""
-        await self._check(self.db, guild_id, user_id, int(time.time()))
+    async def check(self, guild_id: int, user_id: int, case_id: int) -> None:
+        """Raise ``ModerationError`` (with a message for the member) if they may not appeal this punishment right now."""
+        await self._check(self.db, guild_id, user_id, case_id)
 
     # ── writing ──────────────────────────────────────────────────────
     async def create(
@@ -100,7 +104,7 @@ class AppealService:
     ) -> Appeal:
         now = int(time.time())
         async with self.db.transaction() as tx:
-            await self._check(tx, guild_id, user_id, now)
+            await self._check(tx, guild_id, user_id, case_id)
             new_id = await tx.insert(
                 "INSERT INTO appeals (guild_id, user_id, case_id, kind, answers, status, created_at) "
                 "VALUES (?, ?, ?, ?, ?, 'pending', ?)",
@@ -149,8 +153,10 @@ class AppealService:
         )
         return Appeal.from_row(row) if row else None
 
-    def retry_at(self, appeal: Appeal) -> int | None:
-        """When the member may appeal again after this (denied) appeal."""
-        if appeal.status != "denied" or appeal.decided_at is None:
-            return None
-        return appeal.decided_at + self.cooldown_seconds
+    async def overdue(self, now: int | None = None) -> list[Appeal]:
+        """Pending appeals that have waited longer than ``auto_deny_seconds`` (oldest first)."""
+        cutoff = (int(time.time()) if now is None else now) - self.auto_deny_seconds
+        rows = await self.db.fetchall(
+            f"SELECT {_COLUMNS} FROM appeals WHERE status = 'pending' AND created_at <= ? ORDER BY id", (cutoff,)
+        )
+        return [Appeal.from_row(r) for r in rows]

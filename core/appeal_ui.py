@@ -6,7 +6,7 @@ Member side
 
 Staff side
     Every appeal message has **Accept**, **Deny** and **Punishment log** buttons. Accept lifts the
-    ban / mute, Deny starts the 14-day cooldown, Punishment log opens the member's ``/modlogs``.
+    ban / mute, Deny is final for that punishment, Punishment log opens the member's ``/modlogs``.
 
 All buttons are *dynamic items*: their custom_id carries the data they need, so they keep working
 after a bot restart without re-registering any message.
@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, cast
 
 import discord
 
+from config import TIER_LABELS, TIER_ORDER
 from core.actions import api_action, audit_reason, notify_target, persist, resolve_user
 from core.appeals import APPEAL_CHANNEL_KEY, Appeal
 from core.case_ui import CaseBrowser
@@ -93,13 +94,13 @@ async def _review_message_missing(guild: discord.Guild, appeal: Appeal) -> bool:
     return False
 
 
-async def ensure_can_appeal(bot: "ModBot", guild: discord.Guild, user_id: int) -> None:
-    """Raise a friendly error if the member has a pending appeal or is in the 14-day cooldown."""
+async def ensure_can_appeal(bot: "ModBot", guild: discord.Guild, user_id: int, case_id: int) -> None:
+    """Raise a friendly error if the member has a pending appeal or this punishment was already denied."""
     pending = await bot.appeals.pending(guild.id, user_id)
     if pending is not None and await _review_message_missing(guild, pending):
         log.info("Dropping appeal %s: its staff message was deleted", pending.id)
         await bot.appeals.cancel(pending.id)
-    await bot.appeals.check(guild.id, user_id)
+    await bot.appeals.check(guild.id, user_id, case_id)
 
 
 async def _appeals_channel(bot: "ModBot", guild: discord.Guild) -> discord.abc.Messageable:
@@ -140,8 +141,8 @@ class AppealStartButton(
             if guild is None:
                 raise ModerationError("I'm no longer in that server, so I can't take an appeal for it.")
             await _appeals_channel(bot, guild)
-            await ensure_can_appeal(bot, guild, interaction.user.id)
-            await find_punishment(bot, guild, interaction.user.id, self.kind)
+            case = await find_punishment(bot, guild, interaction.user.id, self.kind)
+            await ensure_can_appeal(bot, guild, interaction.user.id, case.case_id)
         except ModerationError as exc:
             await respond(interaction, embed=embeds.error_embed(exc.message))
             return
@@ -221,13 +222,14 @@ class AppealModal(discord.ui.Modal):
         except ModerationError as exc:
             await respond(interaction, embed=embeds.error_embed(exc.message))
             return
-        days = bot.appeals.cooldown_seconds // 86400
+        hours = bot.appeals.auto_deny_seconds // 3600
         await respond(
             interaction,
             embed=embeds.success_embed(
                 f"Your {self.kind} appeal (#{appeal.id}) was sent to the staff team of **{guild.name}**.\n"
                 "You'll get a DM here when they have decided.\n\n"
-                f"If it is denied, you can appeal again after {days} days.",
+                f"If it is denied, or nobody answers within {hours} hours, this {self.kind} can't be appealed again. "
+                "A future punishment can be.",
                 title="Appeal submitted",
             ),
         )
@@ -253,12 +255,49 @@ async def _require(bot: "ModBot", member: discord.abc.User, *keys: str) -> None:
             raise ModerationError("You don't have permission to do that.")
 
 
-async def _require_review(bot: "ModBot", member: discord.abc.User, appeal: Appeal, accept: bool) -> None:
-    """Deny needs ``appeals``; accepting additionally needs the right to lift that punishment."""
+async def _require_seniority(
+    bot: "ModBot", guild: discord.Guild, member: discord.abc.User, appeal: Appeal
+) -> None:
+    """Only staff at least as senior as the moderator who issued the punishment may answer its appeal.
+
+    Example: a mute by a Senior Moderator can only be answered by Senior Moderators and above, not by
+    Moderators. Compared by the issuer's *current* tier. If the issuer left the server or has no tier
+    role there is nothing to compare, and the normal permissions decide. Owners are never blocked.
+    """
+    if bot.permissions.is_superuser(member):
+        return
+    case = await bot.cases.get(guild.id, appeal.case_id)
+    if case is None or case.moderator_id == member.id:
+        return
+    issuer = guild.get_member(case.moderator_id)
+    if issuer is None:
+        try:
+            issuer = await guild.fetch_member(case.moderator_id)
+        except discord.HTTPException:
+            return  # left the server
+    issuer_tier = bot.permissions.highest_tier(issuer)
+    if issuer_tier is None:
+        return
+    reviewer_tier = bot.permissions.highest_tier(member)  # no tier role -> lowest
+    if reviewer_tier is None or TIER_ORDER.index(reviewer_tier) > TIER_ORDER.index(issuer_tier):
+        label = TIER_LABELS.get(issuer_tier, issuer_tier)
+        who = f"a **{label}**" if TIER_ORDER.index(issuer_tier) == 0 else f"a **{label}** or higher"
+        raise ModerationError(
+            f"This {appeal.kind} was issued by a **{label}**, so only {who} can answer its appeal."
+        )
+
+
+async def _require_review(
+    bot: "ModBot", member: discord.abc.User, appeal: Appeal, accept: bool, guild: discord.Guild | None = None
+) -> None:
+    """Deny needs ``appeals``; accepting additionally needs the right to lift that punishment.
+    With ``guild`` the reviewer must also be as senior as the moderator who issued the punishment."""
     keys = ["appeals"]
     if accept:
         keys.append("unban" if appeal.kind == "ban" else "unmute")
     await _require(bot, member, *keys)
+    if guild is not None:
+        await _require_seniority(bot, guild, member, appeal)
 
 
 _BUTTONS = {
@@ -308,7 +347,7 @@ class AppealReviewButton(
                 return
 
             accept = self.action == "accept"
-            await _require_review(bot, interaction.user, appeal, accept)
+            await _require_review(bot, interaction.user, appeal, accept, guild)
             if appeal.status != "pending":
                 raise ModerationError(f"This appeal was already {appeal.status}.")
         except ModerationError as exc:
@@ -407,7 +446,7 @@ async def execute_decision(
     appeal = await bot.appeals.get(appeal_id)
     if appeal is None or appeal.guild_id != guild.id:
         raise ModerationError("That appeal no longer exists.")
-    await _require_review(bot, reviewer, appeal, accept)  # permissions may have changed since the click
+    await _require_review(bot, reviewer, appeal, accept, guild)  # permissions may have changed since the click
 
     user = await resolve_user(bot, appeal.user_id)
     lift_case: Case | None = None
@@ -452,14 +491,14 @@ async def execute_decision(
     if user is not None:
         dm = await notify_target(
             user,
-            embeds.appeal_result_dm(guild, appeal, accepted=accept, note=note, retry_at=bot.appeals.retry_at(appeal)),
+            embeds.appeal_result_dm(guild, appeal, accepted=accept, note=note),
         )
         dm_sent = dm is not None
 
     await _refresh_review_message(guild, appeal, punishment, user)
 
     description = outcome if accept else (
-        f"The member can't appeal again for {bot.appeals.cooldown_seconds // 86400} days."
+        f"The member can't appeal this {appeal.kind} again (a future punishment can be appealed)."
     )
     embed = embeds.success_embed(description, title=f"Appeal #{appeal.id} {'accepted' if accept else 'denied'}")
     if dm_sent is True:
@@ -467,6 +506,60 @@ async def execute_decision(
     elif dm_sent is False:
         embed.set_footer(text="Could not DM the member (DMs closed)")
     return embed
+
+
+# ══ automatic denial ═════════════════════════════════════════════════
+async def auto_deny_overdue(bot: "ModBot") -> int:
+    """Deny every pending appeal that nobody answered in time. Returns how many were denied."""
+    denied = 0
+    for appeal in await bot.appeals.overdue():
+        try:
+            if await _auto_deny(bot, appeal):
+                denied += 1
+        except Exception:
+            log.exception("Could not auto-deny appeal %s", appeal.id)
+    return denied
+
+
+async def _auto_deny(bot: "ModBot", appeal: Appeal) -> bool:
+    guild = bot.get_guild(appeal.guild_id)
+    if guild is None:
+        return False  # not cached right now (outage); try again on the next tick
+    hours = bot.appeals.auto_deny_seconds // 3600
+    note = f"Denied automatically: nobody answered within {hours} hours."
+    try:
+        # Same lock the reviewers use: never deny while a reviewer is lifting the punishment.
+        async with bot.guard.acquire(guild.id, appeal.user_id):
+            decided = await persist(bot.appeals.decide(appeal.id, "denied", bot.user.id, note))  # type: ignore[union-attr]
+    except ModerationError:
+        return False  # busy right now, or a reviewer answered first
+    log.info("Appeal %s denied automatically after %s hours", decided.id, hours)
+
+    # ── everything below is best effort: the decision itself is already saved ──
+    user = await resolve_user(bot, decided.user_id)
+    try:
+        await bot.modlog.log_event(
+            guild,
+            title=f"Appeal #{decided.id} denied automatically",
+            color=embeds.COLORS["error"],
+            fields=[
+                ("Member", embeds.mention(decided.user_id), True),
+                ("Type", decided.kind.title(), True),
+                ("Reason", note, False),
+            ],
+        )
+        if user is not None:
+            await notify_target(
+                user,
+                embeds.appeal_result_dm(
+                    guild, decided, accepted=False, note=None, auto_hours=hours
+                ),
+            )
+        punishment = await bot.cases.get(guild.id, decided.case_id)
+        await _refresh_review_message(guild, decided, punishment, user)
+    except Exception:
+        log.exception("Appeal %s was denied but a follow-up step failed", decided.id)
+    return True
 
 
 async def _refresh_review_message(

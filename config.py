@@ -91,6 +91,9 @@ TIER_PERMISSIONS: dict[str, frozenset[str]] = {
 # After a denied appeal the member must wait this long before appealing again.
 APPEAL_COOLDOWN_SECONDS = 14 * 24 * 60 * 60
 
+# A pending appeal that nobody answered within this time is denied automatically.
+APPEAL_AUTO_DENY_SECONDS = 12 * 60 * 60
+
 # Tickets
 TICKET_MAX_OPEN = 3  # open tickets one member may have at the same time
 TICKET_CLOSE_DELAY_SECONDS = 5  # pause between "closing" and deleting the channel

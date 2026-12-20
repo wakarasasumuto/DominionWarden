@@ -30,6 +30,20 @@ class PermissionManager:
         guild = getattr(member, "guild", None)
         return bool(self.settings.guild_owner_bypass and guild is not None and member.id == guild.owner_id)
 
+    def highest_tier(self, member: discord.abc.User | discord.Member) -> str | None:
+        """The highest staff tier (key from ``TIER_ORDER``) the member's roles give them, or None.
+
+        Only the env-configured tier roles count (not ``/config grant``), and the server /
+        bot owner is not a tier by themselves.
+        """
+        if not isinstance(member, discord.Member):
+            return None
+        role_ids = {role.id for role in member.roles}
+        for tier in TIER_ORDER:  # highest first
+            if role_ids & set(self.settings.tier_roles.get(tier, ())):
+                return tier
+        return None
+
     # ── role resolution ──────────────────────────────────────────────
     def tier_role_ids(self, key: str) -> set[int]:
         """Roles from the env-configured tiers that include ``key``."""

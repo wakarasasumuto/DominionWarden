@@ -307,7 +307,7 @@ class AppealTests(unittest.IsolatedAsyncioTestCase):
         self.db = Database(Path(self.tmp.name) / "t.db")
         await self.db.connect()
         self.cases = CaseService(self.db)
-        self.appeals = AppealService(self.db, cooldown_seconds=14 * 86400)
+        self.appeals = AppealService(self.db)
 
     async def asyncTearDown(self):
         await self.db.close()
@@ -340,28 +340,28 @@ class AppealTests(unittest.IsolatedAsyncioTestCase):
         results = await asyncio.gather(*[self._make() for _ in range(5)], return_exceptions=True)
         self.assertEqual(sum(1 for r in results if not isinstance(r, Exception)), 1)
 
-    async def test_denied_appeal_starts_14_day_cooldown(self):
-        a = await self._make()
-        denied = await self.appeals.decide(a.id, "denied", decided_by=9, note="no")
-        self.assertEqual(self.appeals.retry_at(denied), denied.decided_at + 14 * 86400)
+    async def test_denied_appeal_is_final_for_that_punishment_only(self):
+        a = await self._make(case_id=1)
+        await self.appeals.decide(a.id, "denied", decided_by=9, note="no")
         with self.assertRaises(ModerationError) as ctx:
-            await self._make()
-        self.assertIn("appeal again", ctx.exception.message)
+            await self._make(case_id=1)
+        self.assertIn("can't be appealed again", ctx.exception.message)
         with self.assertRaises(ModerationError):
-            await self.appeals.check(1, 2)
-        # 13 days later: still blocked; 15 days later: allowed
-        await self.db.execute("UPDATE appeals SET decided_at = ? WHERE id = ?", (int(time.time()) - 13 * 86400, a.id))
-        with self.assertRaises(ModerationError):
-            await self.appeals.check(1, 2)
-        await self.db.execute("UPDATE appeals SET decided_at = ? WHERE id = ?", (int(time.time()) - 15 * 86400, a.id))
-        await self.appeals.check(1, 2)
-        await self._make()
+            await self.appeals.check(1, 2, 1)
+        # no waiting period: a newer punishment (new case) can be appealed right away
+        await self.appeals.check(1, 2, 7)
+        await self._make(case_id=7)
 
-    async def test_accepted_appeal_has_no_cooldown(self):
+    async def test_denial_does_not_affect_other_members_or_guilds(self):
+        a = await self._make(case_id=1)
+        await self.appeals.decide(a.id, "denied", decided_by=9, note=None)
+        await self._make(user_id=3, case_id=1)
+        await self.appeals.create(guild_id=2, user_id=2, case_id=1, kind="ban", answers={})
+
+    async def test_accepted_appeal_has_no_restriction(self):
         a = await self._make()
-        accepted = await self.appeals.decide(a.id, "accepted", decided_by=9, note=None)
-        self.assertIsNone(self.appeals.retry_at(accepted))
-        await self.appeals.check(1, 2)
+        await self.appeals.decide(a.id, "accepted", decided_by=9, note=None)
+        await self.appeals.check(1, 2, 1)
         await self._make(case_id=5)
 
     async def test_decide_only_once(self):
@@ -382,6 +382,17 @@ class AppealTests(unittest.IsolatedAsyncioTestCase):
         await self.appeals.decide(b.id, "denied", decided_by=9, note=None)
         await self.appeals.cancel(b.id)  # decided appeals are history, never deleted
         self.assertIsNotNone(await self.appeals.get(b.id))
+
+    async def test_overdue_lists_only_old_pending_appeals(self):
+        from core.appeals import AppealService
+        svc = AppealService(self.db, auto_deny_seconds=12 * 3600)
+        old, fresh, answered = await self._make(2), await self._make(3), await self._make(4)
+        await svc.decide(answered.id, "accepted", decided_by=9, note=None)
+        long_ago = int(time.time()) - 13 * 3600
+        for a in (old, answered):
+            await self.db.execute("UPDATE appeals SET created_at = ? WHERE id = ?", (long_ago, a.id))
+        await self.db.execute("UPDATE appeals SET created_at = ? WHERE id = ?", (int(time.time()) - 11 * 3600, fresh.id))
+        self.assertEqual([a.id for a in await svc.overdue()], [old.id])  # not the fresh one, not the answered one
 
     async def test_find_punishment(self):
         from core.appeal_ui import find_punishment
@@ -447,9 +458,10 @@ class AppealTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(f.name == "Staff note" for f in e.fields))
         self.assertLess(len(e), 6000)
         guild = SimpleNamespace(name="G", icon=None)
-        dm = embeds.appeal_result_dm(guild, appeal, accepted=False, note="not yet", retry_at=int(time.time()) + 100)
-        self.assertTrue(any(f.name == "Appeal again" for f in dm.fields))
-        dm = embeds.appeal_result_dm(guild, appeal, accepted=True, note=None, retry_at=None)
+        dm = embeds.appeal_result_dm(guild, appeal, accepted=False, note="not yet")
+        self.assertTrue(any(f.name == "Appealing again" for f in dm.fields))
+        dm = embeds.appeal_result_dm(guild, appeal, accepted=True, note=None)
+        self.assertFalse(any(f.name == "Appealing again" for f in dm.fields))
         self.assertIn("accepted", dm.title)
 
     def test_dm_footer_points_to_button(self):
@@ -565,7 +577,7 @@ class AppealDecisionFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.bot.cases.get_active_mute(1, 2))
         self.assertEqual((await self.bot.appeals.get(a.id)).status, "accepted")
 
-    async def test_deny_starts_cooldown_and_keeps_punishment(self):
+    async def test_deny_is_final_and_keeps_punishment(self):
         from core.appeal_ui import execute_decision
         ban = await self.bot.cases.create(guild_id=1, action=Action.BAN, moderator_id=7, target_id=2, reason="spam")
         a = await self._appeal("ban", ban)
@@ -574,10 +586,11 @@ class AppealDecisionFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await self.bot.cases.get(1, ban.case_id)).active)
         dm = self.dms[0]["embed"]
         self.assertIn("denied", dm.title)
-        self.assertTrue(any(f.name == "Appeal again" for f in dm.fields))
-        self.assertIn("14 days", embed.description)
+        self.assertTrue(any(f.name == "Appealing again" for f in dm.fields))
+        self.assertIn("can't appeal this ban again", embed.description)
         with self.assertRaises(ModerationError):
-            await self.bot.appeals.check(1, 2)
+            await self.bot.appeals.check(1, 2, ban.case_id)
+        await self.bot.appeals.check(1, 2, ban.case_id + 1)  # a newer punishment is fine
 
     async def test_accept_when_already_unbanned(self):
         from core.appeal_ui import execute_decision
@@ -605,6 +618,99 @@ class AppealDecisionFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.bot.appeals.get(a.id)).status, "pending")
         await execute_decision(self.bot, mod_interaction, self.guild, a.id, False, "")  # but may deny it
         self.assertEqual((await self.bot.appeals.get(a.id)).status, "denied")
+
+
+    # ── automatic denial ─────────────────────────────────────────────
+    async def _overdue_ban_appeal(self):
+        ban = await self.bot.cases.create(guild_id=1, action=Action.BAN, moderator_id=7, target_id=2, reason="spam")
+        a = await self._appeal("ban", ban)
+        await self.db_execute_backdate(a.id, 13 * 3600)
+        self.bot._connection.user = SimpleNamespace(id=1000)  # the bot's own account
+        self.bot.get_guild = lambda gid: self.guild if gid == 1 else None
+        return ban, a
+
+    async def db_execute_backdate(self, appeal_id, seconds):
+        await self.bot.db.execute("UPDATE appeals SET created_at = ? WHERE id = ?", (int(time.time()) - seconds, appeal_id))
+
+    async def test_auto_deny_after_12_hours(self):
+        from core.appeal_ui import auto_deny_overdue
+        ban = await self.bot.cases.create(guild_id=1, action=Action.BAN, moderator_id=7, target_id=2, reason="spam")
+        a = await self._appeal("ban", ban)
+        self.bot._connection.user = SimpleNamespace(id=1000)
+        self.bot.get_guild = lambda gid: self.guild if gid == 1 else None
+        await self.db_execute_backdate(a.id, 11 * 3600)
+        self.assertEqual(await auto_deny_overdue(self.bot), 0)  # 11 hours: still waiting
+        self.assertEqual((await self.bot.appeals.get(a.id)).status, "pending")
+        await self.db_execute_backdate(a.id, 13 * 3600)
+        self.assertEqual(await auto_deny_overdue(self.bot), 1)
+        got = await self.bot.appeals.get(a.id)
+        self.assertEqual((got.status, got.decided_by), ("denied", 1000))
+        self.assertIn("12 hours", got.decision_note)
+        self.assertEqual(self.unbanned, [])  # the ban stays
+        dm = self.dms[0]["embed"]
+        self.assertIn("denied", dm.title)
+        self.assertIn("automatically", dm.description)
+        self.assertTrue(any(f.name == "Appealing again" for f in dm.fields))
+        self.assertTrue(self.edited[0]["view"].children[0].item.disabled)  # Accept greyed out on the staff message
+        with self.assertRaises(ModerationError):  # an automatic denial is final for that ban too
+            await self.bot.appeals.check(1, 2, ban.case_id)
+        self.assertEqual(await auto_deny_overdue(self.bot), 0)  # only once
+
+    async def test_auto_deny_waits_for_a_reviewer_who_is_acting(self):
+        from core.appeal_ui import auto_deny_overdue
+        _, a = await self._overdue_ban_appeal()
+        async with self.bot.guard.acquire(1, 2):  # a reviewer is lifting the punishment right now
+            self.assertEqual(await auto_deny_overdue(self.bot), 0)
+        self.assertEqual((await self.bot.appeals.get(a.id)).status, "pending")
+        self.assertEqual(await auto_deny_overdue(self.bot), 1)
+
+    async def test_auto_deny_never_overrides_a_staff_decision(self):
+        from core.appeal_ui import auto_deny_overdue, execute_decision
+        _, a = await self._overdue_ban_appeal()
+        await execute_decision(self.bot, self.interaction, self.guild, a.id, True, "")
+        self.assertEqual(await auto_deny_overdue(self.bot), 0)
+        self.assertEqual((await self.bot.appeals.get(a.id)).status, "accepted")
+
+    # ── who may answer: not below the moderator who issued the punishment ──
+    async def test_only_equal_or_higher_tier_may_answer(self):
+        from core.appeal_ui import _require_review
+        from core.appeals import Appeal
+        pm = PermissionManager(self.bot.db, make_settings(Path(self.tmp.name)))
+
+        class M(discord.Member):  # type: ignore[misc]
+            def __init__(self, ns): self._ns = ns
+            id = property(lambda s: s._ns.id)
+            roles = property(lambda s: s._ns.roles)
+            guild = property(lambda s: s._ns.guild)
+        head, admin, senior, mod, owner = (M(fake_member(i, r)) for i, r in (
+            (11, [10]), (21, [20]), (26, [25]), (31, [30]), (999, [])))  # 999 = OWNER_ID of make_settings
+        members = {26: senior, 31: mod}
+
+        async def fetch_member(uid):
+            raise discord.NotFound(SimpleNamespace(status=404, reason="x"), "unknown")
+        guild = SimpleNamespace(id=1, get_member=members.get, fetch_member=fetch_member)
+        bot = SimpleNamespace(permissions=pm, cases=self.bot.cases)
+
+        def appeal_for(case):
+            return Appeal(1, 1, 2, case.case_id, case.action, {}, "pending", None, None, int(time.time()))
+
+        by_senior = await self.bot.cases.record_mute(guild_id=1, target_id=2, moderator_id=26, reason="m", expires_at=None)
+        for accept in (True, False):
+            with self.assertRaises(ModerationError) as ctx:  # a Moderator may not touch a Senior Moderator's mute
+                await _require_review(bot, mod, appeal_for(by_senior), accept, guild)
+            self.assertIn("Senior Moderator", ctx.exception.message)
+            for reviewer in (senior, admin, head, owner):  # same tier and above may
+                await _require_review(bot, reviewer, appeal_for(by_senior), accept, guild)
+
+        by_mod = await self.bot.cases.record_mute(guild_id=1, target_id=3, moderator_id=31, reason="m", expires_at=None)
+        for reviewer in (mod, senior, admin):  # a Moderator's mute: Moderators and above
+            await _require_review(bot, reviewer, appeal_for(by_mod), True, guild)
+
+        by_left = await self.bot.cases.record_mute(guild_id=1, target_id=4, moderator_id=77, reason="m", expires_at=None)
+        await _require_review(bot, mod, appeal_for(by_left), True, guild)  # issuer left: normal permissions only
+
+        with self.assertRaises(ModerationError):  # normal permissions still apply first
+            await _require_review(bot, M(fake_member(41, [40])), appeal_for(by_mod), False, guild)
 
 
 class TicketTests(unittest.IsolatedAsyncioTestCase):
