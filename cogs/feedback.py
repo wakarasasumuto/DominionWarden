@@ -149,7 +149,7 @@ class FeedbackCog(commands.GroupCog, name="feedback", description="Suggestions a
         for kind, key in FORUM_SETTINGS.items():
             forum = changes.get(key)
             if isinstance(forum, discord.ForumChannel):
-                added = await feedback_ui.ensure_tags(forum, kind)
+                added = await feedback_ui.ensure_tags(forum, kind, guild.me)
                 notes.append(f"{forum.mention}: " + (f"added {added} status tags." if added else "status tags are already in place."))
                 if forum.flags.require_tag:
                     notes.append(

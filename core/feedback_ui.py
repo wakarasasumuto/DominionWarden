@@ -117,12 +117,21 @@ async def _dup(bot: "ModBot", sub: Submission) -> Submission | None:
 
 
 # ══ forum tags ═══════════════════════════════════════════════════════
-async def ensure_tags(forum: discord.ForumChannel, kind: str) -> int:
-    """Create the status / priority tags the bot needs in ``forum``. Returns how many were added."""
+async def ensure_tags(forum: discord.ForumChannel, kind: str, me: discord.abc.Snowflake | None = None) -> int:
+    """Create the status / priority tags the bot needs in ``forum``. Returns how many were added.
+
+    Changing a forum's tag list needs **Manage Channels** there (applying tags to posts only needs Manage Threads),
+    so ``me`` (the bot's member) is checked and the missing tag names are listed if it can't.
+    """
     have = {t.name for t in forum.available_tags}
     missing = [(name, emoji) for name, emoji in required_tags(kind) if name not in have]
     if not missing:
         return 0
+    if me is not None and not forum.permissions_for(me).manage_channels:  # type: ignore[arg-type]
+        raise ModerationError(
+            f"I need **Manage Channels** in {forum.mention} to create its status tags. Give me that permission and run this again "
+            "(you can take it away afterwards), or create these tags yourself: " + ", ".join(f"`{n}`" for n, _ in missing) + "."
+        )
     if len(forum.available_tags) + len(missing) > MAX_FORUM_TAGS:
         raise ModerationError(
             f"{forum.mention} has {len(forum.available_tags)} tags and needs {len(missing)} more for the status labels, "

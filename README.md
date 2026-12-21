@@ -137,7 +137,7 @@ Members post in two **forum channels**; the bot gives every post an ID (`S-0042`
 
 Setup (needs `config`):
 
-1. Create the channels. Give the bot **View Channel, Embed Links, Send Messages** in the three text channels and **View Channel, Send Messages in Threads, Embed Links, Manage Threads, Read Message History** in the forums. In each forum leave **Require tags** switched off.
+1. Create the channels. Give the bot **View Channel, Embed Links, Send Messages** in the three text channels and **View Channel, Send Messages in Threads, Embed Links, Manage Threads, Read Message History** in the forums, plus **Manage Channels** in them while you run `/feedback setup` (creating tags needs it; afterwards you can remove it, or create the tags by hand and skip it). In each forum leave **Require tags** switched off.
 2. `/feedback setup` with the channels (you can run it in several steps; only the ones you give are changed). It also creates the status tags in the forums. Posts are picked up once `staff_reviews`, `high_staff_reviews` and `developer_queue` are all set.
 3. Give someone the developer buttons: `/config grant permission:feedback.dev role:@Developer`.
 4. `/feedback view` shows what is still missing and who can do what.

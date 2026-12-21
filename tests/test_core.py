@@ -1474,6 +1474,20 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ModerationError):
             await ensure_tags(crowded, "suggestion")
 
+    async def test_creating_tags_needs_manage_channels_but_existing_tags_do_not(self):
+        from core.feedback_ui import ensure_tags
+        forum = self.MagicMock(spec=discord.ForumChannel)
+        forum.mention, forum.available_tags, forum.edit = "<#1>", [], self.AsyncMock()
+        forum.permissions_for = lambda m: SimpleNamespace(manage_channels=False)
+        with self.assertRaises(ModerationError) as ctx:
+            await ensure_tags(forum, "suggestion", me=object())
+        self.assertIn("Manage Channels", ctx.exception.message)
+        self.assertIn("`Pending Review`", ctx.exception.message)  # the names to create by hand
+        forum.edit.assert_not_called()
+        forum.permissions_for = lambda m: SimpleNamespace(manage_channels=True)
+        self.assertEqual(await ensure_tags(forum, "suggestion", me=object()), 16)
+        self.assertEqual(await ensure_tags(self.channels[self.FORUM], "suggestion", me=object()), 0)  # nothing to add: no permission needed
+
     # ── who may press what ───────────────────────────────────────────
     async def test_authorization(self):
         from core.feedback_ui import authorize
