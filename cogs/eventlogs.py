@@ -71,7 +71,10 @@ def _changes(entry: discord.AuditLogEntry) -> str:
 
 
 def _target(entry: discord.AuditLogEntry) -> str:
-    target = entry.target
+    try:
+        target = entry.target
+    except TypeError:  # discord.py fails like this when an entry has no target ID
+        target = None
     if target is None:
         return "—"
     if entry.action.name.startswith("invite_"):
