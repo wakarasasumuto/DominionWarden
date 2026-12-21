@@ -641,10 +641,11 @@ async def sync_thread(
         log.warning("Could not update the tags of %s (does the bot have Manage Threads?)", sub.code, exc_info=True)
 
     status_embed_ = status_embed(sub, up, down)
+    message = None  # the status message with the vote buttons
     posted = False
     if sub.status_message_id:
         try:
-            await thread.get_partial_message(sub.status_message_id).edit(embed=status_embed_, view=vote_view(sub))
+            message = await thread.get_partial_message(sub.status_message_id).edit(embed=status_embed_, view=vote_view(sub))
             posted = True
         except discord.NotFound:
             pass  # somebody deleted it: post a new one below
@@ -657,6 +658,13 @@ async def sync_thread(
             await bot.feedback.set_refs(sub.id, status_message_id=message.id)
         except discord.HTTPException:
             log.warning("Could not post the status message of %s", sub.code, exc_info=True)
+
+    # Pin it so people can find the vote buttons. Checked on every sync, so older posts get pinned too.
+    if message is not None and not message.pinned:
+        try:
+            await message.pin(reason=f"Feedback {sub.code}: vote message")
+        except discord.HTTPException:
+            log.warning("Could not pin the status message of %s (does the bot have Pin Messages?)", sub.code, exc_info=True)
 
     if embed is not None:
         try:

@@ -290,7 +290,7 @@ class CogLoadingTests(unittest.IsolatedAsyncioTestCase):
             expected = {"ban", "kick", "unban", "mute", "unmute", "softban", "purge", "slowmode", "warn",
                         "warnings", "modlogs", "case", "config punishmentlog", "config grant", "config revoke",
                         "config permissions", "config view", "logs messages", "logs members", "logs status", "logs server", "logs bot",
-                        "channel appeals", "channel staff", "ticket panel", "ticket list", "ticket stats", "ticket forceclose",
+                        "channel appeals", "ticket panel", "ticket list", "ticket stats", "ticket forceclose",
                         "ticket log", "ticket category", "ticket discord", "ticket ingame", "ticket staffreport", "staff",
                         "feedback setup", "feedback disable", "feedback queue", "feedback view", "feedback info", "feedback list",
                         "feedback queue", "feedback reopen", "feedback reviewlogs", "help"}
@@ -1287,7 +1287,8 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
             self.thread_edits.append(kw)
         async def send(**kw):
             self.thread_sent.append(kw)
-            return SimpleNamespace(id=7000 + len(self.thread_sent))
+            return SimpleNamespace(id=7000 + len(self.thread_sent), pinned=False, pin=self.pin)
+        self.pin = self.AsyncMock()
         t.edit, t.send = self.AsyncMock(side_effect=edit), self.AsyncMock(side_effect=send)
         t.fetch_message = self.AsyncMock(return_value=SimpleNamespace(content="Please add more ranks", attachments=[], author=SimpleNamespace(id=2)))
 
@@ -1295,6 +1296,7 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
             p = self.MagicMock()
             async def pedit(**kw):
                 self.thread_partial_edits.append((mid, kw))
+                return SimpleNamespace(id=mid, pinned=True, pin=self.pin)
             p.edit = self.AsyncMock(side_effect=pedit)
             return p
         t.get_partial_message = partial
@@ -1326,6 +1328,7 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
         status = self.thread_sent[0]
         self.assertIn("S-0001", status["embed"].title)
         self.assertEqual([c.item.custom_id for c in status["view"].children], [f"fb:up:{sub.id}", f"fb:down:{sub.id}"])
+        self.pin.assert_awaited_once()  # the vote message is pinned
         card = self.sent[self.STAFF][0]
         self.assertIn("Please add more ranks", card["embed"].description)
         self.assertEqual([c.item.custom_id.split(":")[1] for c in card["view"].children], ["claim", "forward", "details", "duplicate", "reject", "refresh"])

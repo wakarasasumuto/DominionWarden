@@ -45,16 +45,14 @@ Default tiers (highest first; each tier can do everything the ones below it can)
 
 `/staff` posts the staff line-up (members grouped by their highest tier) for everyone to see; it has a 30-second cooldown per member.
 
-**Live staff list:** `/channel staff #channel` (needs `config`) posts the same line-up once and then keeps editing that one message: when someone gains, loses or changes a tier role (join / leave / promotion / demotion), leaves the server, or a tier role is deleted, it is refreshed a few seconds later (several changes at once become one edit). A background check every 10 minutes repairs anything missed while the bot was offline, and the message is re-posted if someone deletes it. Run `/channel staff` without a channel to remove it. The bot needs **View Channel**, **Send Messages** and **Embed Links** there. Only one live list per server.
-
 `/help` is open to everyone and private to the person who runs it. It reads the member's roles and shows only the commands they can use, then a **Locked for you** list with the ranks that unlock each one. `/help command:<name>` (with autocomplete) explains one command: how to use it, the rules that apply, what each of the member's roles allows inside it (for example which `/modlogs` buttons they get, or whether they can accept ban appeals) and who else can use it. Guides: `appeals`, `tickets`, `feedback`, `permissions`. Options and descriptions are read from the commands themselves; the permission keys and notes live in `core/help.py`. **When you add a command, add its entry to `TOPICS` there** - a test fails until you do.
 
 ## Setup
 
 1. https://discord.com/developers/applications → **New Application** → copy the **Application ID** (`CLIENT_ID`).
 2. **Bot** tab → **Reset Token** (`DISCORD_TOKEN`) → enable **Server Members Intent** and **Message Content Intent** (both required; the latter is used to show the text of edited / deleted messages in the message log).
-3. Invite URL (scopes `bot applications.commands`; permissions: View Channels, Send Messages, Embed Links, Read Message History, Manage Messages, Manage Channels, Manage Threads, Attach Files, Kick Members, Ban Members, Moderate Members, View Audit Log):
-   `https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&scope=bot+applications.commands&permissions=1391569530006`
+3. Invite URL (scopes `bot applications.commands`; permissions: View Channels, Send Messages, Embed Links, Read Message History, Manage Messages, Pin Messages, Manage Channels, Manage Threads, Attach Files, Kick Members, Ban Members, Moderate Members, View Audit Log):
+   `https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&scope=bot+applications.commands&permissions=2253191383215254`
 4. **Move the bot's role above every role it should moderate** (Server Settings → Roles).
 5. Install and configure:
    ```
@@ -142,7 +140,7 @@ Members post in two **forum channels**; the bot gives every post an ID (`S-0042`
 
 Setup (needs `config`):
 
-1. Create the channels. Give the bot **View Channel, Embed Links, Send Messages** in the three text channels and **View Channel, Send Messages in Threads, Embed Links, Manage Threads, Read Message History** in the forums, plus **Manage Channels** in them while you run `/feedback setup` (creating tags needs it; afterwards you can remove it, or create the tags by hand and skip it). In each forum leave **Require tags** switched off.
+1. Create the channels. Give the bot **View Channel, Embed Links, Send Messages** in the three text channels and **View Channel, Send Messages in Threads, Embed Links, Manage Threads, Read Message History, Pin Messages** in the forums, plus **Manage Channels** in them while you run `/feedback setup` (creating tags needs it; afterwards you can remove it, or create the tags by hand and skip it). In each forum leave **Require tags** switched off.
 2. `/feedback setup` with the channels (you can run it in several steps; only the ones you give are changed). It also creates the status tags in the forums. Posts are picked up once `staff_reviews`, `high_staff_reviews` and `developer_queue` are all set.
 3. Give someone the developer buttons: `/config grant permission:feedback.dev role:@Developer`.
 4. Optional: `/feedback reviewlogs channel:#review-logs` sends every feedback log (decisions, setup changes) there instead of the moderation log. Run it without a channel to go back to the moderation log.
