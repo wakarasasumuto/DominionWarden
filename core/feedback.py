@@ -367,6 +367,23 @@ class FeedbackService:
             (sub_id, limit),
         )
 
+    async def last_event(self, sub_id: int, actions: Iterable[str]) -> aiosqlite.Row | None:
+        """The newest event whose action is in ``actions``, ignoring everything before the latest reopen.
+
+        Used to show *who* made a review decision ("Approved by ..."). After a reopen the post starts a fresh
+        review, so older decisions must not show up on its cards again.
+        """
+        wanted = list(actions)
+        if not wanted:
+            return None
+        return await self.db.fetchone(
+            f"SELECT id, at, actor_id, action, note FROM feedback_events WHERE submission_id = ? "
+            f"AND action IN ({','.join('?' * len(wanted))}) "
+            "AND id > COALESCE((SELECT MAX(id) FROM feedback_events WHERE submission_id = ? AND action = 'reopen'), 0) "
+            "ORDER BY id DESC LIMIT 1",
+            (sub_id, *wanted, sub_id),
+        )
+
     # ── writing ──────────────────────────────────────────────────────
     async def set_refs(self, sub_id: int, **columns: int | None) -> None:
         """Remember where the bot's messages for this post are."""

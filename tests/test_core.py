@@ -1449,6 +1449,67 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(staff_edit["view"].children), 6)  # the old staff card has its buttons again
         self.assertIsNone([e for e in self.edits if e[0] == self.DEV][-1][2]["view"])  # the dev card is closed
 
+    # ── "approved by <name>" on the review cards ─────────────────────
+    def _card_edit(self, channel_id):
+        return [e for e in self.edits if e[0] == channel_id][-1][2]["embed"]
+
+    async def test_cards_show_who_approved_or_rejected_with_their_picture(self):
+        from core.feedback_ui import perform
+        mod = SimpleNamespace(id=777, name="riya", display_name="Riya", display_avatar=SimpleNamespace(url="https://x/riya.png"))
+        users = {2: self.author, 999: self.owner, 777: mod}
+        self.bot.get_user = lambda uid: users.get(uid)
+        sub = await self._intake()
+        self.assertIsNone(self.sent[self.STAFF][0]["embed"].author.name)  # nobody has decided yet
+
+        await perform(self.bot, self.guild, mod, sub.id, "forward")
+        staff = self._card_edit(self.STAFF)
+        self.assertEqual(staff.author.name, "Approved by Riya")
+        self.assertEqual(staff.author.icon_url, "https://x/riya.png")
+        self.assertIsNone(self.sent[self.HIGH][0]["embed"].author.name)  # high staff card still waiting
+
+        await perform(self.bot, self.guild, self.owner, sub.id, "approve", rating=4)
+        high = self._card_edit(self.HIGH)
+        self.assertEqual((high.author.name, high.author.icon_url), ("Approved by Boss", "https://x/y.png"))
+        self.assertEqual(self._card_edit(self.STAFF).author.name, "Approved by Riya")  # earlier stage keeps its own
+
+    async def test_rejected_and_declined_cards_name_the_reviewer(self):
+        from core.feedback_ui import perform
+        users = {999: self.owner}
+        self.bot.get_user = lambda uid: users.get(uid)
+        rejected = await self._intake(tid=700, name="Spam")
+        await perform(self.bot, self.guild, self.owner, rejected.id, "reject", note="spam")
+        self.assertEqual(self._card_edit(self.STAFF).author.name, "Rejected by Boss")
+
+        declined = await self._intake(tid=701, name="Nope")
+        await perform(self.bot, self.guild, self.owner, declined.id, "forward")
+        await perform(self.bot, self.guild, self.owner, declined.id, "decline")
+        self.assertEqual(self._card_edit(self.HIGH).author.name, "Declined by Boss")
+
+    async def test_bug_approval_says_confirmed(self):
+        from core.feedback_ui import perform
+        self.bot.get_user = lambda uid: self.owner if uid == 999 else None
+        sub = await self._intake("bug", tid=710, name="Crash")
+        await perform(self.bot, self.guild, self.owner, sub.id, "forward")
+        await perform(self.bot, self.guild, self.owner, sub.id, "approve", rating=3)
+        self.assertEqual(self._card_edit(self.HIGH).author.name, "Confirmed by Boss")
+
+    async def test_decision_line_disappears_on_reopen(self):
+        from core.feedback_ui import perform, reopen
+        self.bot.get_user = lambda uid: self.owner if uid == 999 else None
+        sub = await self._intake()
+        await perform(self.bot, self.guild, self.owner, sub.id, "reject", note="oops")
+        self.assertEqual(self._card_edit(self.STAFF).author.name, "Rejected by Boss")
+        await reopen(self.bot, self.guild, self.owner, sub.id, "mistake")
+        self.assertIsNone(self._card_edit(self.STAFF).author.name)  # back in review: no old decision
+
+    async def test_unknown_reviewer_still_gets_a_line(self):
+        from core.feedback_ui import perform
+        self.bot.get_user = lambda uid: None
+        self.bot.fetch_user = self.AsyncMock(side_effect=discord.NotFound(SimpleNamespace(status=404, reason="x"), "Unknown User"))
+        sub = await self._intake()
+        await perform(self.bot, self.guild, self.owner, sub.id, "reject", note="x")
+        self.assertEqual(self._card_edit(self.STAFF).author.name, "Rejected by unknown user (999)")
+
     async def test_unanswered_requests_expire(self):
         from core.feedback_ui import expire_needs_info, perform
         sub = await self._intake()

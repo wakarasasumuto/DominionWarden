@@ -70,6 +70,29 @@ ACTIONS: dict[str, ActionSpec] = {
 ACTION_STAGE = {**{k: v.stage for k, v in ACTIONS.items()}, "claim": "staff", "refresh": "high"}
 _VOTES = {"up": 1, "down": -1, "me": 1}
 
+# "<label> by <name>" shown with the reviewer's profile picture at the top of a staff / high staff card once somebody
+# has decided. Keys are the action names stored in feedback_events. The developer card doesn't show one.
+DECISION_LABELS: dict[str, dict[str, str]] = {
+    "staff": {
+        "forward": "Approved",  # staff approve a post by forwarding it to High Staff
+        "reject": "Rejected",
+        "details": "Details requested",
+        "duplicate": "Marked as duplicate",
+        "norepro": "Can't reproduce",
+        "expired": "Closed automatically",
+    },
+    "high": {"approve": "Approved", "decline": "Declined"},
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Decision:
+    """Who decided a post at a review stage (shown as the author line of its card)."""
+
+    label: str  # "Approved", "Rejected" ...
+    user_id: int
+    user: object | None  # discord User / Member when it could be looked up (name + profile picture)
+
 # Statuses whose author gets a DM and a message in the post.
 NOTIFY = frozenset(
     {"needs_info", "invalid", "duplicate", "cannot_reproduce", "declined", "queued", "in_progress", "done", "wont_do", "deferred"}
@@ -181,7 +204,14 @@ def status_embed(sub: Submission, up: int, down: int) -> discord.Embed:
 
 
 def card_embed(
-    sub: Submission, up: int, down: int, *, dup: Submission | None = None, active: bool = True, refreshed_at: int | None = None
+    sub: Submission,
+    up: int,
+    down: int,
+    *,
+    dup: Submission | None = None,
+    active: bool = True,
+    refreshed_at: int | None = None,
+    decision: Decision | None = None,
 ) -> discord.Embed:
     """The review card shown to staff, high staff and the developer."""
     embed = discord.Embed(
@@ -191,6 +221,12 @@ def card_embed(
         color=STATUS_COLORS[sub.status],
         timestamp=datetime.fromtimestamp(sub.created_at, timezone.utc),
     )
+    if decision is not None:  # "Approved by <name>" with the reviewer's profile picture
+        user = decision.user
+        name = (
+            getattr(user, "display_name", None) or getattr(user, "name", None) or f"unknown user ({decision.user_id})"
+        )
+        embed.set_author(name=embeds.truncate(f"{decision.label} by {name}", 256), icon_url=embeds.avatar_of(user))
     embed.add_field(name="Author", value=embeds.mention(sub.author_id), inline=True)
     embed.add_field(name="Type", value=KIND_LABEL[sub.kind], inline=True)
     embed.add_field(name="Status", value=f"{STATUS_EMOJI[sub.status]} {sub.label}", inline=True)
@@ -256,6 +292,33 @@ def details_embed(sub: Submission, up: int, down: int, *, dup: Submission | None
             lines.append(f"{embeds.ts(e['at'], 'd')} · **{e['action']}** · {who}" + (f" · {embeds.truncate(e['note'], 80)}" if e["note"] else ""))
         embed.add_field(name="History (newest first)", value=embeds.truncate("\n".join(lines), 1024), inline=False)
     return embed
+
+
+async def _member_or_user(bot: "ModBot", guild: discord.Guild, user_id: int) -> object | None:
+    """The server member (so the server nickname and picture show), else the plain user, else None."""
+    get_member = getattr(guild, "get_member", None)
+    member = get_member(user_id) if get_member is not None else None
+    return member if member is not None else await resolve_user(bot, user_id)
+
+
+async def decision_for(bot: "ModBot", guild: discord.Guild, sub: Submission, stage: str) -> Decision | None:
+    """Who decided this post at ``stage`` ('staff' | 'high'), or None while nobody has / for the developer card.
+
+    A card that is still waiting for a decision shows nothing; the staff card of a post that needs details keeps
+    showing who asked, because that is the staff member the author is talking to.
+    """
+    labels = DECISION_LABELS.get(stage)
+    if not labels:
+        return None
+    if sub.status in STAGE_STATUSES[stage] and sub.status != "needs_info":
+        return None  # still waiting for a decision (also after a reopen or the author's reply)
+    row = await bot.feedback.last_event(sub.id, labels)
+    if row is None or row["actor_id"] is None:
+        return None
+    label = labels[row["action"]]
+    if row["action"] == "approve" and sub.kind == "bug":
+        label = "Confirmed"
+    return Decision(label, int(row["actor_id"]), await _member_or_user(bot, guild, int(row["actor_id"])))
 
 
 # ══ views ════════════════════════════════════════════════════════════
@@ -340,8 +403,11 @@ class FeedbackButton(
                 if stage == "staff":
                     refreshed_at = int(time.time())
                     await bot.db.set_setting(guild.id, _refreshed_key(sub.id), refreshed_at)
+                decision = await decision_for(bot, guild, sub, stage)
                 await interaction.response.edit_message(
-                    embed=card_embed(sub, up, down, dup=await _dup(bot, sub), active=active, refreshed_at=refreshed_at),
+                    embed=card_embed(
+                        sub, up, down, dup=await _dup(bot, sub), active=active, refreshed_at=refreshed_at, decision=decision
+                    ),
                     view=card_view(stage, sub) if active else None,
                 )
                 return
@@ -693,7 +759,8 @@ async def sync_cards(bot: "ModBot", guild: discord.Guild, sub: Submission, *, au
         if message_id is None and not active:
             continue
         refreshed_at = await bot.db.get_setting(guild.id, _refreshed_key(sub.id)) if stage == "staff" else None
-        embed = card_embed(sub, up, down, dup=dup, active=active, refreshed_at=refreshed_at)
+        decision = await decision_for(bot, guild, sub, stage)
+        embed = card_embed(sub, up, down, dup=dup, active=active, refreshed_at=refreshed_at, decision=decision)
         view = card_view(stage, sub) if active else None
         try:
             if message_id is not None:
