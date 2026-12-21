@@ -129,8 +129,8 @@ class FeedbackCog(commands.GroupCog, name="feedback", description="Suggestions a
         if not changes:
             await respond(interaction, embed=await self._config_embed(guild))
             return
-        await interaction.response.defer(ephemeral=True)
 
+        # (slash commands are acknowledged by the command tree before they run, so no defer here)
         # every channel is used once
         merged = {**await self._settings(guild.id), **{k: v.id for k, v in changes.items()}}
         used = [v for v in merged.values() if v]
@@ -296,7 +296,6 @@ class FeedbackCog(commands.GroupCog, name="feedback", description="Suggestions a
         sub = await self.bot.feedback.find(guild.id, post)
         if sub is None:
             raise ModerationError("I couldn't find that post. Use its ID (like `S-0042` or `B-0017`) or a link to the forum post.")
-        await interaction.response.defer(ephemeral=True)
         sub = await feedback_ui.reopen(self.bot, guild, interaction.user, sub.id, note)
         await respond(interaction, embed=embeds.success_embed(f"**{sub.code}** is back in staff review."))
 

@@ -1559,6 +1559,38 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("S-0001", reminder["embed"].description)
         self.assertEqual(len(self.sent.get(self.HIGH, [])), 0)
 
+    async def test_setup_and_reopen_work_on_an_already_acknowledged_interaction(self):
+        """Slash commands are deferred by the command tree before they run; deferring again raises InteractionResponded."""
+        from cogs.feedback import FeedbackCog
+        from core.feedback_ui import perform
+        cog = FeedbackCog(self.bot)
+        replies = []
+
+        async def followup(**kw):
+            replies.append(kw)
+
+        async def defer(**kw):
+            raise discord.InteractionResponded(SimpleNamespace(response=None))
+        interaction = SimpleNamespace(
+            guild=self.guild, user=self.owner, client=self.bot, extras={},
+            response=SimpleNamespace(defer=defer, send_message=defer, is_done=lambda: True),
+            followup=SimpleNamespace(send=followup),
+        )
+        forums = {}
+        for cid in (self.FORUM, self.BUGS):
+            forums[cid] = self.channels[cid]
+            forums[cid].flags = SimpleNamespace(require_tag=False)
+        await FeedbackCog.setup_channels.callback(
+            cog, interaction, forums[self.FORUM], forums[self.BUGS], self.channels[self.STAFF], self.channels[self.HIGH], self.channels[self.DEV]
+        )
+        self.assertEqual(replies[-1]["embed"].title, "Feedback system")
+        await FeedbackCog.view.callback(cog, interaction)
+        sub = await self._intake()
+        await perform(self.bot, self.guild, self.owner, sub.id, "reject", note="x")
+        await FeedbackCog.reopen.callback(cog, interaction, post="S-0001", note=None)
+        self.assertIn("back in staff review", replies[-1]["embed"].description)
+        self.assertEqual((await self.bot.feedback.get(sub.id)).status, "pending")
+
     async def test_posts_are_ignored_until_all_review_channels_exist(self):
         from cogs.feedback import FeedbackCog
         cog = FeedbackCog(self.bot)
