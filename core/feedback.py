@@ -12,6 +12,7 @@ Channel settings live in ``guild_settings``:
     feedback.suggestions   forum for suggestions            feedback.staff   staff review channel
     feedback.bugs          forum for bug reports            feedback.high    high staff review channel
                                                             feedback.dev     developer queue channel
+    feedback.log     review-logs channel (all feedback events; falls back to the moderation log if unset)
 """
 from __future__ import annotations
 
@@ -33,6 +34,7 @@ SETTING_BUGS = "feedback.bugs"
 SETTING_STAFF = "feedback.staff"
 SETTING_HIGH = "feedback.high"
 SETTING_DEV = "feedback.dev"
+SETTING_LOG = "feedback.log"  # #review-logs: every feedback event is logged here instead of the moderation log
 SETTING_REMIND_STAFF = "feedback.remind.staff"  # unix time of the last staff reminder
 SETTING_REMIND_HIGH = "feedback.remind.high"
 

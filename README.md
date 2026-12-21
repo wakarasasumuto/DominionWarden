@@ -133,14 +133,15 @@ Permissions: answering needs `appeals` (administrators and moderators by default
 
 Members post in two **forum channels**; the bot gives every post an ID (`S-0042` for suggestions, `B-0017` for bugs), tags it, adds a status message with vote buttons and sends a card to staff. The card moves along: **staff review** -> **high staff review** -> **developer queue**.
 
-**Channels** (all private except the two forums): a suggestions forum, a bug reports forum, `#staff-reviews`, `#high-staff-reviews`, `#developer-queue`. Decisions are logged in the normal moderation log channel.
+**Channels** (all private except the two forums): a suggestions forum, a bug reports forum, `#staff-reviews`, `#high-staff-reviews`, `#developer-queue`. Decisions are logged in the moderation log channel, or in a separate **review logs** channel if you set one with `/feedback reviewlogs` (then *all* feedback logs go there).
 
 Setup (needs `config`):
 
 1. Create the channels. Give the bot **View Channel, Embed Links, Send Messages** in the three text channels and **View Channel, Send Messages in Threads, Embed Links, Manage Threads, Read Message History** in the forums, plus **Manage Channels** in them while you run `/feedback setup` (creating tags needs it; afterwards you can remove it, or create the tags by hand and skip it). In each forum leave **Require tags** switched off.
 2. `/feedback setup` with the channels (you can run it in several steps; only the ones you give are changed). It also creates the status tags in the forums. Posts are picked up once `staff_reviews`, `high_staff_reviews` and `developer_queue` are all set.
 3. Give someone the developer buttons: `/config grant permission:feedback.dev role:@Developer`.
-4. `/feedback view` shows what is still missing and who can do what.
+4. Optional: `/feedback reviewlogs channel:#review-logs` sends every feedback log (decisions, setup changes) there instead of the moderation log. Run it without a channel to go back to the moderation log.
+5. `/feedback view` shows what is still missing and who can do what.
 
 Permissions: `feedback` (staff review: Moderator and up), `feedback.high` (approve / decline / `/feedback reopen`: Senior Moderator and up), `feedback.dev` (developer buttons: nobody by default, grant it to a role). Change the defaults in `TIER_PERMISSIONS` in `config.py` or with `/config grant`.
 

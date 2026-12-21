@@ -293,7 +293,7 @@ class CogLoadingTests(unittest.IsolatedAsyncioTestCase):
                         "channel appeals", "ticket panel", "ticket list", "ticket stats", "ticket forceclose",
                         "ticket log", "ticket category", "ticket support", "ticket report", "ticket partner", "staff",
                         "feedback setup", "feedback disable", "feedback view", "feedback info", "feedback list",
-                        "feedback queue", "feedback reopen"}
+                        "feedback queue", "feedback reopen", "feedback reviewlogs"}
             self.assertEqual(expected - names, set())
             # every command must be guild-only and guarded by a permission check
             for cmd in bot.tree.walk_commands():
@@ -1253,6 +1253,28 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.bot.close()
         self.tmp.cleanup()
+
+    async def test_feedback_logs_go_to_review_logs_when_set_else_modlog(self):
+        from core import feedback_ui
+        from core.feedback import SETTING_LOG
+        review = self.MagicMock(spec=discord.TextChannel)
+        review.id = 20
+        review.send = self.AsyncMock()
+        review.permissions_for = lambda me: SimpleNamespace(view_channel=True, send_messages=True, embed_links=True, attach_files=True)
+        self.channels[20] = review
+        self.bot.modlog.log_event = self.AsyncMock(return_value=True)
+
+        # not set: falls back to the moderation log
+        await feedback_ui.log_feedback_event(self.bot, self.guild, title="x")
+        self.bot.modlog.log_event.assert_awaited_once()
+        review.send.assert_not_awaited()
+
+        # set: goes to #review-logs only
+        self.bot.modlog.log_event.reset_mock()
+        await self.bot.db.set_setting(1, SETTING_LOG, 20)
+        self.assertTrue(await feedback_ui.log_feedback_event(self.bot, self.guild, title="y"))
+        review.send.assert_awaited_once()
+        self.bot.modlog.log_event.assert_not_awaited()
 
     def _thread(self, tid=500, name="More ranks", parent=None, kind="suggestion"):
         t = self.MagicMock(spec=discord.Thread)

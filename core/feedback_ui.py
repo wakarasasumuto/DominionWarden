@@ -18,14 +18,14 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Iterable, cast
 
 import discord
 
 from core.actions import notify_target, resolve_user
 from core.errors import ModerationError
 from core.feedback import (
-    FINAL, FORUM_SETTINGS, KEEP, KIND_LABEL, RATING_HELP, RATING_LABELS, RATING_NAME, STAGE_SETTINGS,
+    FINAL, FORUM_SETTINGS, KEEP, KIND_LABEL, RATING_HELP, RATING_LABELS, RATING_NAME, SETTING_LOG, STAGE_SETTINGS,
     STAGE_STATUSES, STATUS_COLORS, STATUS_EMOJI, Submission, rating_tag_name, rating_text, required_tags,
     status_blurb, status_label,
 )
@@ -697,6 +697,28 @@ async def sync_cards(bot: "ModBot", guild: discord.Guild, sub: Submission, *, au
             log.warning("Could not update the %s card of %s", stage, sub.code, exc_info=True)
 
 
+async def log_feedback_event(
+    bot: "ModBot",
+    guild: discord.Guild,
+    *,
+    title: str,
+    actor: discord.abc.User | None = None,
+    color: int | None = None,
+    fields: Iterable[embeds.Field] = (),
+) -> bool:
+    """Log a feedback event to the review-logs channel (``/feedback reviewlogs``).
+
+    Falls back to the moderation log while no review-logs channel is set, or when it can't be reached.
+    """
+    channel_id = await bot.db.get_setting(guild.id, SETTING_LOG)
+    if channel_id:
+        embed = embeds.event_embed(title, color=color or embeds.COLORS["config"], fields=fields, actor=actor)
+        if await bot.modlog.send(guild, embed, channel_id=channel_id):
+            return True
+        log.warning("The review-logs channel %s is unavailable; using the moderation log instead", channel_id)
+    return await bot.modlog.log_event(guild, actor=actor, title=title, color=color, fields=fields)
+
+
 _LOG_VERBS = {"reply": "author replied", "expire": "closed (no reply)", "reopen": "reopened"}
 
 
@@ -717,8 +739,8 @@ async def log_change(
         fields.append(("Duplicate of", f"[{dup.code}]({dup.url()})", True))
     if sub.note:
         fields.append(("Note", sub.note, False))
-    await bot.modlog.log_event(
-        guild, actor=actor, title=f"{sub.code} {verb}", color=STATUS_COLORS[sub.status], fields=fields
+    await log_feedback_event(
+        bot, guild, actor=actor, title=f"{sub.code} {verb}", color=STATUS_COLORS[sub.status], fields=fields
     )
 
 

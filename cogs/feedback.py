@@ -18,7 +18,7 @@ from core import feedback_ui
 from core.checks import ensure_channel_permissions, require_any_permission, require_permission
 from core.errors import ModerationError
 from core.feedback import (
-    FORUM_SETTINGS, KIND_LABEL, KIND_PREFIX, RATING_LABELS, RATING_NAME, SETTING_BUGS, SETTING_DEV, SETTING_HIGH,
+    FORUM_SETTINGS, KIND_LABEL, KIND_PREFIX, RATING_LABELS, RATING_NAME, SETTING_BUGS, SETTING_DEV, SETTING_LOG, SETTING_HIGH,
     SETTING_REMIND_HIGH, SETTING_REMIND_STAFF, SETTING_STAFF, SETTING_SUGGESTIONS, STAGE_SETTINGS, STATUS_EMOJI,
     STATUS_LABELS, Submission, status_label,
 )
@@ -72,6 +72,8 @@ class FeedbackCog(commands.GroupCog, name="feedback", description="Suggestions a
         embed = embeds.info_embed(title="Feedback system")
         for key, label in CHANNEL_LABELS.items():
             embed.add_field(name=label, value=f"<#{values[key]}>" if values[key] else "Not set", inline=True)
+        log_id = await self.bot.db.get_setting(guild.id, SETTING_LOG)
+        embed.add_field(name="Review logs", value=f"<#{log_id}>" if log_id else "Not set (uses the moderation log)", inline=True)
         ready = all(values[k] for k in STAGE_SETTINGS.values())
         status = []
         for kind, key in FORUM_SETTINGS.items():
@@ -159,7 +161,8 @@ class FeedbackCog(commands.GroupCog, name="feedback", description="Suggestions a
 
         for key, channel in changes.items():
             await self.bot.db.set_setting(guild.id, key, channel.id)
-        await self.bot.modlog.log_event(
+        await feedback_ui.log_feedback_event(
+            self.bot,
             guild,
             actor=interaction.user,
             title="Feedback channels set",
@@ -169,6 +172,31 @@ class FeedbackCog(commands.GroupCog, name="feedback", description="Suggestions a
         if notes:
             embed.add_field(name="Notes", value="\n".join(notes), inline=False)
         await respond(interaction, embed=embed)
+
+    # ── /feedback reviewlogs ─────────────────────────────────────────
+    @app_commands.command(name="reviewlogs", description="Send every feedback log to this channel (omit to go back to the moderation log)")
+    @app_commands.describe(channel="Channel for all feedback logs, like #review-logs")
+    @app_commands.guild_only()
+    @require_permission("config")
+    async def reviewlogs(self, interaction: discord.Interaction, channel: Optional[discord.TextChannel] = None) -> None:
+        guild = interaction.guild
+        assert guild is not None
+        if channel is not None:
+            ensure_channel_permissions(channel, guild, "view_channel", "send_messages", "embed_links")
+            others = {k: v for k, v in (await self._settings(guild.id)).items() if v}
+            if channel.id in others.values():
+                raise ModerationError("That channel is already used by the feedback system. Pick a separate channel for the logs.")
+        await self.bot.db.set_setting(guild.id, SETTING_LOG, channel.id if channel else None)
+        posted = await feedback_ui.log_feedback_event(
+            self.bot, guild, actor=interaction.user, title="Review logs channel changed",
+            fields=[("New channel", channel.mention if channel else "Moderation log (default)", True)],
+        )
+        note = "" if posted else "\nI couldn't post a test message there - check the channel and my permissions."
+        text = (
+            f"All feedback logs now go to {channel.mention}." if channel
+            else "Feedback logs go to the moderation log again."
+        )
+        await respond(interaction, embed=embeds.success_embed(text + note))
 
     # ── /feedback disable ────────────────────────────────────────────
     @app_commands.command(name="disable", description="Stop picking up new posts from a forum (existing posts keep working)")
@@ -188,8 +216,8 @@ class FeedbackCog(commands.GroupCog, name="feedback", description="Suggestions a
         keys = list(CHANNEL_LABELS) if what.value == "all" else [FORUM_SETTINGS[what.value]]
         for key in keys:
             await self.bot.db.set_setting(guild.id, key, None)
-        await self.bot.modlog.log_event(
-            guild, actor=interaction.user, title="Feedback turned off", fields=[("What", what.name, True)]
+        await feedback_ui.log_feedback_event(
+            self.bot, guild, actor=interaction.user, title="Feedback turned off", fields=[("What", what.name, True)]
         )
         await respond(
             interaction,
