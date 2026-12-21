@@ -26,7 +26,7 @@ Notes: `core/modlog.py` is named so to avoid clashing with Python's `logging`. W
 
 Keys: `ban unban kick softban mute unmute purge slowmode warn warnings modlogs warnings.remove warnings.clear warnings.edit modlogs.edit modlogs.delete appeals ticket ticket.config config`.
 
-1. Put role IDs in `.env` (`ROLE_HEAD_ADMIN`, `ROLE_ADMINISTRATOR`, `ROLE_SENIOR_MODERATOR`, `ROLE_MODERATOR`, `ROLE_TRIAL_MODERATOR`, comma-separated).
+1. Put role IDs in `.env` (`ROLE_DEVELOPER`, `ROLE_HEAD_ADMIN`, `ROLE_ADMINISTRATOR`, `ROLE_SENIOR_MODERATOR`, `ROLE_MODERATOR`, `ROLE_TRIAL_MODERATOR`, comma-separated).
 2. Change what a tier may do in `TIER_PERMISSIONS` in `config.py`.
 3. Runtime extras: `/config grant permission role`, `/config revoke`, `/config permissions`.
 
@@ -36,6 +36,7 @@ Default tiers (highest first; each tier can do everything the ones below it can)
 
 | Tier | Adds |
 |---|---|
+| Developer | everything; only a Developer can moderate a Developer |
 | Head Administrator | everything, incl. `/config`, `modlogs.delete`, ticket setup |
 | Administrator | `ban`, `unban` |
 | Senior Moderator | `softban`, clear all warnings, edit case reasons |
@@ -145,7 +146,7 @@ Setup (needs `config`):
 4. Optional: `/feedback reviewlogs channel:#review-logs` sends every feedback log (decisions, setup changes) there instead of the moderation log. Run it without a channel to go back to the moderation log.
 5. `/feedback view` shows what is still missing and who can do what.
 
-Permissions: `feedback` (staff review: Moderator and up), `feedback.high` (approve / decline / `/feedback reopen`: Senior Moderator and up), `feedback.dev` (developer buttons: nobody by default, grant it to a role). Change the defaults in `TIER_PERMISSIONS` in `config.py` or with `/config grant`.
+Permissions: `feedback` (staff review: Moderator and up), `feedback.high` (approve / decline / `/feedback reopen`: Senior Moderator and up), `feedback.dev` (developer buttons: Developer and Head Administrator). Change the defaults in `TIER_PERMISSIONS` in `config.py` or with `/config grant`.
 
 Flow:
 

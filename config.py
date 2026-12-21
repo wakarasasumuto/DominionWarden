@@ -46,9 +46,10 @@ PERMISSION_KEYS: tuple[str, ...] = (
 )
 
 # ── Staff tiers ──────────────────────────────────────────────────────
-TIER_ORDER: tuple[str, ...] = ("head_admin", "administrator", "senior_moderator", "moderator", "trial_moderator")
+TIER_ORDER: tuple[str, ...] = ("developer", "head_admin", "administrator", "senior_moderator", "moderator", "trial_moderator")
 
 TIER_LABELS: dict[str, str] = {
+    "developer": "Developer",
     "head_admin": "Head Administrator",
     "administrator": "Administrator",
     "senior_moderator": "Senior Moderator",
@@ -58,6 +59,7 @@ TIER_LABELS: dict[str, str] = {
 
 # Environment variable holding the role IDs of each tier.
 TIER_ROLE_ENV: dict[str, str] = {
+    "developer": "ROLE_DEVELOPER",
     "head_admin": "ROLE_HEAD_ADMIN",
     "administrator": "ROLE_ADMINISTRATOR",
     "senior_moderator": "ROLE_SENIOR_MODERATOR",
@@ -67,6 +69,7 @@ TIER_ROLE_ENV: dict[str, str] = {
 
 # What each tier may do.  Edit freely - no command code needs to change.
 #
+#   Developer           everything, ranked above Head Administrator
 #   Head Administrator  everything (including /config and the ticket setup)
 #   Administrator       all moderation incl. ban / unban, clearing warnings, editing cases
 #   Senior Moderator    everything a Moderator can do + softban, clear all warnings, edit case reasons
@@ -78,6 +81,7 @@ _MODERATOR = frozenset(
 )
 
 TIER_PERMISSIONS: dict[str, frozenset[str]] = {
+    "developer": frozenset(PERMISSION_KEYS),
     "head_admin": frozenset(PERMISSION_KEYS),
     "administrator": frozenset(
         {
@@ -87,8 +91,8 @@ TIER_PERMISSIONS: dict[str, frozenset[str]] = {
             "feedback", "feedback.high",
         }
     ),
-    # "feedback.high" (High Staff) is Senior Moderator and up. "feedback.dev" (the Developer) is not in any
-    # tier: give it to a role with  /config grant feedback.dev @Developer  (the Head Administrator has it too).
+    # "feedback.high" (High Staff) is Senior Moderator and up. "feedback.dev" (developer buttons) belongs
+    # to the Developer tier (the Head Administrator has it too).
     "senior_moderator": _MODERATOR | {"softban", "warnings.clear", "modlogs.edit", "feedback.high"},
     "moderator": _MODERATOR,
     "trial_moderator": frozenset({"warn", "warnings", "modlogs", "purge"}),

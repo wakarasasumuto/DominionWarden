@@ -990,10 +990,11 @@ class TierAndStaffTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_five_tiers_are_ordered_and_divided(self):
         from config import TIER_ORDER, TIER_PERMISSIONS
-        self.assertEqual(TIER_ORDER, ("head_admin", "administrator", "senior_moderator", "moderator", "trial_moderator"))
+        self.assertEqual(TIER_ORDER, ("developer", "head_admin", "administrator", "senior_moderator", "moderator", "trial_moderator"))
         perms = TIER_PERMISSIONS
         # every tier is a strict subset of the one above it (except where noted)
         self.assertTrue(perms["trial_moderator"] < perms["moderator"] < perms["senior_moderator"] < perms["administrator"] < perms["head_admin"])
+        self.assertEqual(perms["developer"], perms["head_admin"])
         senior_extra = perms["senior_moderator"] - perms["moderator"]
         self.assertEqual(senior_extra, {"softban", "warnings.clear", "modlogs.edit", "feedback.high"})
         for admin_only in ("ban", "unban"):
@@ -1035,6 +1036,7 @@ class TierAndStaffTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(embed.title, "Staff team")
         self.assertEqual(
             embed.description,
+            "**Developer** - 0\n*No role configured*\n\n"
             "<@&10> - 1\n<@3>\n\n"
             "<@&20> - 0\n*Nobody yet*\n\n"
             "<@&25> - 2\n<@2>, <@5>\n\n"
@@ -1049,8 +1051,8 @@ class TierAndStaffTests(unittest.IsolatedAsyncioTestCase):
                  "moderator": frozenset(), "trial_moderator": frozenset()}
         embed = staff_embed(self._guild(known={10}), build_lineup([], roles), roles)
         lines = embed.description.split("\n\n")
-        self.assertEqual(lines[0], "<@&10> - 0\n*Nobody yet*")  # role 11 no longer exists
-        self.assertEqual(lines[1], "**Administrator** - 0\n*No role configured*")  # role 20 is gone
+        self.assertEqual(lines[1], "<@&10> - 0\n*Nobody yet*")  # role 11 no longer exists
+        self.assertEqual(lines[2], "**Administrator** - 0\n*No role configured*")  # role 20 is gone
 
     def test_staff_embed_shortens_only_huge_teams(self):
         from cogs.staff import build_lineup, staff_embed
@@ -1063,7 +1065,7 @@ class TierAndStaffTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(len(embed.description), 4096)
         self.assertLessEqual(len(embed), 6000)
         sections = embed.description.split("\n\n")
-        self.assertEqual(sections[0], "<@&10> - 1\n<@7>")  # small tiers are never cut
+        self.assertEqual(sections[1], "<@&10> - 1\n<@7>")  # small tiers are never cut
         self.assertIn("<@8>", embed.description)
         moderators = next(sec for sec in sections if sec.startswith("<@&30> - 300"))
         shown = moderators.split("\n", 1)[1]

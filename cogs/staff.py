@@ -1,6 +1,7 @@
 """/staff - the staff line-up, grouped by tier.
 
-Members are found through the tier roles from ``.env`` (ROLE_HEAD_ADMIN, ROLE_ADMINISTRATOR,
+Members are found through the tier roles from ``.env`` (ROLE_DEVELOPER, ROLE_HEAD_ADMIN,
+ROLE_ADMINISTRATOR,
 ROLE_SENIOR_MODERATOR, ROLE_MODERATOR, ROLE_TRIAL_MODERATOR). Somebody with several tier roles
 is listed once, under their highest tier.
 """

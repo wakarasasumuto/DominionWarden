@@ -108,6 +108,13 @@ def check_hierarchy(
     # The server owner and the configured bot owner may act on anyone below the server owner.
     if not bot.permissions.is_superuser(moderator) and target.top_role >= moderator.top_role:
         raise HierarchyError("You can't moderate someone whose highest role is equal to or above yours.")
+    # Developers outrank every other staff rank, whatever the order of the Discord roles.
+    if (
+        not bot.permissions.is_superuser(moderator)
+        and bot.permissions.highest_tier(target) == "developer"
+        and bot.permissions.highest_tier(moderator) != "developer"
+    ):
+        raise HierarchyError("Only a Developer can moderate a Developer.")
     if bot_hierarchy and target.top_role >= guild.me.top_role:
         raise HierarchyError("My highest role isn't above that member's highest role. Move my role higher in Server Settings → Roles.")
 
