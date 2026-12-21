@@ -272,7 +272,7 @@ def vote_view(sub: Submission) -> discord.ui.View | None:
 def card_view(stage: str, sub: Submission) -> discord.ui.View:
     if stage == "staff":
         names = ["claim", "forward", "details", "duplicate", "reject"] + (["norepro"] if sub.kind == "bug" else [])
-        return _view(*(FeedbackButton(n, sub.id) for n in names))
+        return _view(*(FeedbackButton(n, sub.id) for n in names), FeedbackButton("refresh", sub.id, row=1))
     if stage == "high":
         label = "Confirm" if sub.kind == "bug" else "Approve"
         return _view(FeedbackButton("approve", sub.id, label=label), FeedbackButton("decline", sub.id), FeedbackButton("refresh", sub.id))
@@ -281,16 +281,21 @@ def card_view(stage: str, sub: Submission) -> discord.ui.View:
         FeedbackButton("done", sub.id),
         FeedbackButton("defer", sub.id, disabled=sub.status == "deferred"),
         FeedbackButton("wontdo", sub.id),
+        FeedbackButton("refresh", sub.id),
     )
 
 
 class FeedbackButton(
     discord.ui.DynamicItem[discord.ui.Button], template=r"fb:(?P<action>" + "|".join(_BUTTONS) + r"):(?P<id>\d+)"
 ):
-    def __init__(self, action: str, sub_id: int, *, disabled: bool = False, label: str | None = None) -> None:
+    def __init__(
+        self, action: str, sub_id: int, *, disabled: bool = False, label: str | None = None, row: int | None = None
+    ) -> None:
         spec = dict(_BUTTONS[action])
         if label:
             spec["label"] = label
+        if row is not None:
+            spec["row"] = row
         super().__init__(discord.ui.Button(custom_id=f"fb:{action}:{sub_id}", disabled=disabled, **spec))
         self.action = action
         self.sub_id = sub_id
@@ -320,9 +325,12 @@ class FeedbackButton(
 
             await authorize(bot, interaction.user, sub, self.action)
             if self.action == "refresh":  # re-read the votes (they change after the card was posted)
+                stage = _stage_of(sub, getattr(interaction.message, "id", None))
+                active = sub.status in STAGE_STATUSES[stage]
                 up, down = await bot.feedback.votes(sub.id)
                 await interaction.response.edit_message(
-                    embed=card_embed(sub, up, down, dup=await _dup(bot, sub)), view=card_view("high", sub)
+                    embed=card_embed(sub, up, down, dup=await _dup(bot, sub), active=active),
+                    view=card_view(stage, sub) if active else None,
                 )
                 return
             modal = _modal_for(self.action, sub)
@@ -339,6 +347,17 @@ class FeedbackButton(
     async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
         log.error("Error in a feedback button", exc_info=error)
         await respond(interaction, embed=embeds.error_embed("Something went wrong while handling that button."))
+
+
+def _stage_of(sub: Submission, message_id: int | None) -> str:
+    """Which card ('staff' | 'high' | 'dev') a message is; falls back to the card of the post's current status."""
+    for stage in ("staff", "high", "dev"):
+        if message_id is not None and sub.card(stage)[1] == message_id:
+            return stage
+    for stage, statuses in STAGE_STATUSES.items():
+        if sub.status in statuses:
+            return stage
+    return "high"
 
 
 # ══ forms ════════════════════════════════════════════════════════════
@@ -445,6 +464,10 @@ async def authorize(bot: "ModBot", member: discord.abc.User, sub: Submission, ac
     stage = ACTION_STAGE[action]
     perms = bot.permissions
     is_high = await perms.has_permission(member, "feedback.high")
+    if action == "refresh":  # harmless: anyone who can work with the cards may re-read the votes
+        if not (is_high or await perms.has_permission(member, "feedback") or await perms.has_permission(member, "feedback.dev")):
+            raise ModerationError("You don't have permission to do that.")
+        return
     if stage == "staff":
         allowed = is_high or await perms.has_permission(member, "feedback")
     elif stage == "high":

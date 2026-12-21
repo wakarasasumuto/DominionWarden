@@ -1304,7 +1304,7 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([c.item.custom_id for c in status["view"].children], [f"fb:up:{sub.id}", f"fb:down:{sub.id}"])
         card = self.sent[self.STAFF][0]
         self.assertIn("Please add more ranks", card["embed"].description)
-        self.assertEqual([c.item.custom_id.split(":")[1] for c in card["view"].children], ["claim", "forward", "details", "duplicate", "reject"])
+        self.assertEqual([c.item.custom_id.split(":")[1] for c in card["view"].children], ["claim", "forward", "details", "duplicate", "reject", "refresh"])
         stored = await self.bot.feedback.get(sub.id)
         self.assertIsNotNone(stored.status_message_id)
         self.assertEqual(stored.staff_channel_id, self.STAFF)
@@ -1341,7 +1341,7 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
         got = await self.bot.feedback.get(sub.id)
         self.assertEqual((got.status, got.rating), ("queued", 4))
         dev = self.sent[self.DEV][0]
-        self.assertEqual([c.item.custom_id.split(":")[1] for c in dev["view"].children], ["start", "done", "defer", "wontdo"])
+        self.assertEqual([c.item.custom_id.split(":")[1] for c in dev["view"].children], ["start", "done", "defer", "wontdo", "refresh"])
         self.assertIn("4/5", [f.value for f in dev["embed"].fields if f.name == "Priority"][0])
         self.assertEqual(self._tag_names(self.thread_edits[-1]), ["Developer Queue", "Priority 4"])
         self.assertIn("approved", self.dms[-1]["embed"].title.lower())
@@ -1419,7 +1419,7 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.thread_edits[-1]["locked"])
         self.assertEqual(self._tag_names(self.thread_edits[-1]), ["Pending Review"])
         staff_edit = [e for e in self.edits if e[0] == self.STAFF][-1][2]
-        self.assertEqual(len(staff_edit["view"].children), 5)  # the old staff card has its buttons again
+        self.assertEqual(len(staff_edit["view"].children), 6)  # the old staff card has its buttons again
         self.assertIsNone([e for e in self.edits if e[0] == self.DEV][-1][2]["view"])  # the dev card is closed
 
     async def test_unanswered_requests_expire(self):
@@ -1503,6 +1503,8 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
             except ModerationError:
                 return False
 
+        self.assertFalse(await allowed(trial, "refresh"))
+        self.assertTrue(await allowed(mod, "refresh") and await allowed(senior, "refresh") and await allowed(developer, "refresh"))
         self.assertFalse(await allowed(trial, "claim"))
         self.assertTrue(await allowed(mod, "claim") and await allowed(mod, "reject"))
         self.assertFalse(await allowed(mod, "approve"))  # high staff only
@@ -1541,6 +1543,48 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
         await FeedbackButton("up", sub.id).callback(interaction(2))  # the author can't vote
         self.assertEqual(responded[-1][0], "msg")
         self.assertIn("own post", responded[-1][1]["embed"].description)
+
+    async def test_refresh_votes_on_every_card(self):
+        from core.feedback_ui import FeedbackButton, perform
+        sub = await self._intake()
+        await self.bot.feedback.vote(sub.id, 5, 1)
+        await self.bot.feedback.vote(sub.id, 6, 1)
+        await self.bot.feedback.vote(sub.id, 7, -1)  # after the staff card was posted
+        shown = []
+
+        def press(message_id, user=None):
+            async def edit_message(**kw):
+                shown.append(kw)
+            async def send_message(**kw):
+                shown.append({"error": kw})
+            return SimpleNamespace(
+                client=self.bot, guild=self.guild, user=user or self.owner, extras={}, message=SimpleNamespace(id=message_id),
+                response=SimpleNamespace(edit_message=edit_message, send_message=send_message, is_done=lambda: False),
+            )
+
+        def votes(kw):
+            return [f.value for f in kw["embed"].fields if f.name == "Votes"][0]
+
+        staff_msg = (await self.bot.feedback.get(sub.id)).staff_message_id
+        await FeedbackButton("refresh", sub.id).callback(press(staff_msg))
+        self.assertEqual(votes(shown[-1]), "👍 2  ·  👎 1")
+        self.assertEqual(len(shown[-1]["view"].children), 6)  # still the staff buttons, refresh included
+        await FeedbackButton("refresh", sub.id).callback(press(staff_msg, user=self._member(41, 40)))  # trial moderator
+        self.assertIn("error", shown[-1])
+
+        await perform(self.bot, self.guild, self.owner, sub.id, "forward")
+        high_msg = (await self.bot.feedback.get(sub.id)).high_message_id
+        await self.bot.feedback.vote(sub.id, 8, -1)
+        await FeedbackButton("refresh", sub.id).callback(press(high_msg))
+        self.assertEqual(votes(shown[-1]), "👍 2  ·  👎 2")
+        self.assertEqual([c.item.custom_id.split(":")[1] for c in shown[-1]["view"].children], ["approve", "decline", "refresh"])
+        await FeedbackButton("refresh", sub.id).callback(press(staff_msg))  # a stale staff card: closed, no buttons
+        self.assertIsNone(shown[-1]["view"])
+
+        await perform(self.bot, self.guild, self.owner, sub.id, "approve", rating=3)
+        dev_msg = (await self.bot.feedback.get(sub.id)).dev_message_id
+        await FeedbackButton("refresh", sub.id).callback(press(dev_msg))
+        self.assertEqual(len(shown[-1]["view"].children), 5)  # start, done, defer, won't do, refresh
 
     async def test_buttons_survive_a_restart(self):
         from core.feedback_ui import FeedbackButton
@@ -1611,6 +1655,39 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await cog._ready(1))
         await self.bot.db.set_setting(1, "feedback.dev", None)
         self.assertFalse(await cog._ready(1))
+
+
+class PublicReplyTests(unittest.IsolatedAsyncioTestCase):
+    """Which commands acknowledge publicly (everyone sees the reply) and which privately."""
+
+    async def _ephemeral(self, qualified, **settings):
+        from bot import ModBot
+        with tempfile.TemporaryDirectory() as tmp:
+            bot = ModBot(make_settings(Path(tmp), **settings))
+        calls = []
+
+        async def defer(**kw):
+            calls.append(kw)
+        interaction = SimpleNamespace(
+            type=discord.InteractionType.application_command, guild=SimpleNamespace(id=1), client=bot, extras={},
+            data={"name": qualified.split()[0]}, command=SimpleNamespace(qualified_name=qualified),
+            response=SimpleNamespace(defer=defer),
+        )
+        self.assertTrue(await bot.tree.interaction_check(interaction))
+        self.assertEqual(interaction.extras["public_defer"], not calls[0]["ephemeral"])
+        return calls[0]["ephemeral"]
+
+    async def test_config_changes_are_public_but_lookups_stay_private(self):
+        for name in ("ban", "staff", "config grant", "config revoke", "config logchannel", "channel appeals",
+                     "feedback setup", "feedback disable", "ticket log", "ticket support"):
+            self.assertFalse(await self._ephemeral(name), name)
+        for name in ("config view", "config permissions", "feedback view", "feedback list", "feedback queue",
+                     "feedback info", "feedback reopen", "modlogs", "ticket list"):
+            self.assertTrue(await self._ephemeral(name), name)
+
+    async def test_public_replies_can_be_switched_off(self):
+        self.assertTrue(await self._ephemeral("config grant", public_replies=False))
+        self.assertTrue(await self._ephemeral("ban", public_replies=False))
 
 
 if __name__ == "__main__":

@@ -116,7 +116,7 @@ Back up `data/moderation.db` (SQLite WAL: use `sqlite3 data/moderation.db ".back
 ## Evidence, avatars and replies
 
 * `/warn`, `/ban`, `/kick`, `/softban` and `/mute` accept up to three image attachments (`evidence`, `evidence_2`, `evidence_3`; PNG/JPG/GIF/WEBP, 8 MB each). They are stored under `data/evidence/` (back this folder up together with the database), posted with the case in the moderation log, and shown again in `/modlogs`, `/warnings` and `/case`. Deleting a case deletes its evidence.
-* Confirmations for punishments are posted publicly in the channel (`PUBLIC_REPLIES=true`); errors, `/modlogs`, `/warnings` and `/config` stay private. Set `PUBLIC_REPLIES=false` to make everything private again.
+* Confirmations for punishments are posted publicly in the channel (`PUBLIC_REPLIES=true`); configuration changes (`/config grant`, `/config revoke`, `/config logchannel`, `/channel appeals`, `/feedback setup`, `/feedback disable` and the `/ticket` setup commands) are confirmed publicly too; errors, `/modlogs`, `/warnings`, `/config view` and `/config permissions` stay private. Set `PUBLIC_REPLIES=false` to make everything private again.
 * Embeds show the member's and moderator's profile pictures; DMs show the server icon.
 
 ## Appeals
@@ -147,7 +147,7 @@ Permissions: `feedback` (staff review: Moderator and up), `feedback.high` (appro
 Flow:
 
 * **Staff card**: Claim, Forward (optional note for high staff), Request Details (asks the author, status *Needs Information*; the author's next message in the post sends it back to staff; no reply for 7 days closes it), Duplicate (links the original, `S-0012` or a link), Reject (reason), and for bugs Can't Reproduce.
-* **High staff card**: Approve / Confirm (asks for the **priority** 1-5 of a suggestion or the **severity** 1-5 of a bug) or Decline. Refresh votes re-reads the votes.
+* **High staff card**: Approve / Confirm (asks for the **priority** 1-5 of a suggestion or the **severity** 1-5 of a bug) or Decline. Every card has a **Refresh votes** button that re-reads the votes (they change after the card was posted).
 * **Developer card**: Start, Done, Defer, Won't Do. `/feedback queue` lists the queue, highest priority first.
 * Finished posts (rejected, duplicate, declined, done, won't do) are locked and archived; `/feedback reopen` sends any post back to staff review.
 * The author gets a DM (or a ping in the post if DMs are closed) on every real status change. Staff can't review their own posts; only the claimer (or high staff) can act on a claimed post. Votes: suggestions get up / down, bugs get "me too"; authors can't vote on their own post.
