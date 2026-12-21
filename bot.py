@@ -15,6 +15,7 @@ from discord.ext import commands
 
 from config import BASE_DIR, ConfigError, Settings, load_settings
 from core.appeals import AppealService
+from core.feedback import FeedbackService
 from core.cases import CaseService
 from core.checks import ActionGuard
 from core.errors import ModerationError, PermissionDenied
@@ -48,6 +49,7 @@ EXTENSIONS: tuple[str, ...] = (
     "cogs.appeals",
     "cogs.channels",
     "cogs.tickets",
+    "cogs.feedback",
     "cogs.staff",
     # Future: "automod.<module>" extensions plug in here - see README "Extending".
 )
@@ -162,6 +164,7 @@ class ModBot(commands.Bot):
         self.cases = CaseService(self.db)
         self.appeals = AppealService(self.db)
         self.tickets = TicketService(self.db)
+        self.feedback = FeedbackService(self.db)
         self.evidence = EvidenceService(self.db, settings.evidence_dir)
         self.permissions = PermissionManager(self.db, settings)
         self.modlog = ModLogger(self)

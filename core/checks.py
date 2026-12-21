@@ -33,6 +33,24 @@ def require_permission(key: str) -> Callable[[T], T]:
     return app_commands.check(predicate)
 
 
+def require_any_permission(*keys: str) -> Callable[[T], T]:
+    """Like ``require_permission`` but passes when the member has at least one of the keys."""
+    for key in keys:
+        if key not in PERMISSION_KEYS:
+            raise ValueError(f"Unknown permission key {key!r}")
+
+    async def predicate(interaction: discord.Interaction) -> bool:
+        if interaction.guild is None or not isinstance(interaction.user, discord.Member):
+            raise app_commands.NoPrivateMessage()
+        bot = cast("ModBot", interaction.client)
+        for key in keys:
+            if await bot.permissions.has_permission(interaction.user, key):
+                return True
+        raise PermissionDenied(keys[0])
+
+    return app_commands.check(predicate)
+
+
 # ── Discord permission checks for the bot ────────────────────────────
 def _pretty(name: str) -> str:
     return name.replace("_", " ").title()

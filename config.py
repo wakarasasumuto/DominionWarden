@@ -39,6 +39,9 @@ PERMISSION_KEYS: tuple[str, ...] = (
     "ticket",  # /ticket list | stats | forceclose, and handling any ticket
     "ticket.config",  # /ticket panel | log | support | report | partner | category
     "appeals",  # deny appeals / accept mute appeals (accepting a ban appeal also needs "unban")
+    "feedback",  # staff review of suggestions / bug reports (claim, forward, request details, duplicate, reject) + /feedback list|info
+    "feedback.high",  # high staff review: approve / decline, set the priority or severity, /feedback reopen
+    "feedback.dev",  # developer queue: start / finish / defer / drop an approved item
     "config",  # /config ... (log channel, role grants) and /channel ...
 )
 
@@ -71,7 +74,7 @@ TIER_ROLE_ENV: dict[str, str] = {
 #   Trial Moderator     warn, view history, purge
 _MODERATOR = frozenset(
     {"kick", "mute", "unmute", "purge", "slowmode", "warn", "warnings", "modlogs",
-     "warnings.remove", "warnings.edit", "appeals", "ticket"}
+     "warnings.remove", "warnings.edit", "appeals", "ticket", "feedback"}
 )
 
 TIER_PERMISSIONS: dict[str, frozenset[str]] = {
@@ -81,18 +84,24 @@ TIER_PERMISSIONS: dict[str, frozenset[str]] = {
             "ban", "unban", "kick", "softban", "mute", "unmute", "purge", "slowmode",
             "warn", "warnings", "modlogs",
             "warnings.remove", "warnings.clear", "warnings.edit", "modlogs.edit", "appeals", "ticket",
+            "feedback", "feedback.high",
         }
     ),
-    "senior_moderator": _MODERATOR | {"softban", "warnings.clear", "modlogs.edit"},
+    # "feedback.high" (High Staff) is Senior Moderator and up. "feedback.dev" (the Developer) is not in any
+    # tier: give it to a role with  /config grant feedback.dev @Developer  (the Head Administrator has it too).
+    "senior_moderator": _MODERATOR | {"softban", "warnings.clear", "modlogs.edit", "feedback.high"},
     "moderator": _MODERATOR,
     "trial_moderator": frozenset({"warn", "warnings", "modlogs", "purge"}),
 }
 
-# After a denied appeal the member must wait this long before appealing again.
-APPEAL_COOLDOWN_SECONDS = 14 * 24 * 60 * 60
-
 # A pending appeal that nobody answered within this time is denied automatically.
 APPEAL_AUTO_DENY_SECONDS = 12 * 60 * 60
+
+# Feedback (suggestions / bug reports)
+FEEDBACK_NEEDS_INFO_EXPIRE_SECONDS = 7 * 24 * 60 * 60  # a post still waiting for the author after this long is closed
+FEEDBACK_STAFF_REMIND_SECONDS = 24 * 60 * 60  # "pending review" for longer than this is mentioned in the staff reminder
+FEEDBACK_HIGH_REMIND_SECONDS = 48 * 60 * 60  # "high staff review" for longer than this is mentioned in the high staff reminder
+FEEDBACK_REMIND_INTERVAL_SECONDS = 24 * 60 * 60  # at most one reminder per channel in this time
 
 # Tickets
 TICKET_MAX_OPEN = 3  # open tickets one member may have at the same time

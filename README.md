@@ -129,6 +129,32 @@ Back up `data/moderation.db` (SQLite WAL: use `sqlite3 data/moderation.db ".back
 
 Permissions: answering needs `appeals` (administrators and moderators by default). Accepting a ban appeal additionally needs `unban`, accepting a mute appeal needs `unmute`, so by default moderators can answer mute appeals and administrators both. The buttons keep working after restarts. Members who were punished *before* appeals were switched on have no button in their old DMs; the button always refers to the member's *current* ban / mute.
 
+## Suggestions and bug reports (feedback)
+
+Members post in two **forum channels**; the bot gives every post an ID (`S-0042` for suggestions, `B-0017` for bugs), tags it, adds a status message with vote buttons and sends a card to staff. The card moves along: **staff review** -> **high staff review** -> **developer queue**.
+
+**Channels** (all private except the two forums): a suggestions forum, a bug reports forum, `#staff-reviews`, `#high-staff-reviews`, `#developer-queue`. Decisions are logged in the normal moderation log channel.
+
+Setup (needs `config`):
+
+1. Create the channels. Give the bot **View Channel, Embed Links, Send Messages** in the three text channels and **View Channel, Send Messages in Threads, Embed Links, Manage Threads, Read Message History** in the forums. In each forum leave **Require tags** switched off.
+2. `/feedback setup` with the channels (you can run it in several steps; only the ones you give are changed). It also creates the status tags in the forums. Posts are picked up once `staff_reviews`, `high_staff_reviews` and `developer_queue` are all set.
+3. Give someone the developer buttons: `/config grant permission:feedback.dev role:@Developer`.
+4. `/feedback view` shows what is still missing and who can do what.
+
+Permissions: `feedback` (staff review: Moderator and up), `feedback.high` (approve / decline / `/feedback reopen`: Senior Moderator and up), `feedback.dev` (developer buttons: nobody by default, grant it to a role). Change the defaults in `TIER_PERMISSIONS` in `config.py` or with `/config grant`.
+
+Flow:
+
+* **Staff card**: Claim, Forward (optional note for high staff), Request Details (asks the author, status *Needs Information*; the author's next message in the post sends it back to staff; no reply for 7 days closes it), Duplicate (links the original, `S-0012` or a link), Reject (reason), and for bugs Can't Reproduce.
+* **High staff card**: Approve / Confirm (asks for the **priority** 1-5 of a suggestion or the **severity** 1-5 of a bug) or Decline. Refresh votes re-reads the votes.
+* **Developer card**: Start, Done, Defer, Won't Do. `/feedback queue` lists the queue, highest priority first.
+* Finished posts (rejected, duplicate, declined, done, won't do) are locked and archived; `/feedback reopen` sends any post back to staff review.
+* The author gets a DM (or a ping in the post if DMs are closed) on every real status change. Staff can't review their own posts; only the claimer (or high staff) can act on a claimed post. Votes: suggestions get up / down, bugs get "me too"; authors can't vote on their own post.
+* Reminders: once a day the staff channel is told about posts pending longer than 24 h and the high staff channel about posts waiting longer than 48 h (the roles that can act are pinged). Timings are the `FEEDBACK_*` constants in `config.py`.
+
+Other commands: `/feedback info`, `/feedback list`, `/feedback disable`. A forum holds 20 tags; the bot needs 16 (suggestions) or 17 (bugs).
+
 ## Tickets
 
 Setup (each command needs `ticket.config`, by default Head Administrators):

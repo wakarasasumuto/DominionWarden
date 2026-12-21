@@ -291,7 +291,9 @@ class CogLoadingTests(unittest.IsolatedAsyncioTestCase):
                         "warnings", "modlogs", "case", "config logchannel", "config grant", "config revoke",
                         "config permissions", "config view", "logs messages", "logs members", "logs status",
                         "channel appeals", "ticket panel", "ticket list", "ticket stats", "ticket forceclose",
-                        "ticket log", "ticket category", "ticket support", "ticket report", "ticket partner", "staff"}
+                        "ticket log", "ticket category", "ticket support", "ticket report", "ticket partner", "staff",
+                        "feedback setup", "feedback disable", "feedback view", "feedback info", "feedback list",
+                        "feedback queue", "feedback reopen"}
             self.assertEqual(expected - names, set())
             # every command must be guild-only and guarded by a permission check
             for cmd in bot.tree.walk_commands():
@@ -993,7 +995,7 @@ class TierAndStaffTests(unittest.IsolatedAsyncioTestCase):
         # every tier is a strict subset of the one above it (except where noted)
         self.assertTrue(perms["trial_moderator"] < perms["moderator"] < perms["senior_moderator"] < perms["administrator"] < perms["head_admin"])
         senior_extra = perms["senior_moderator"] - perms["moderator"]
-        self.assertEqual(senior_extra, {"softban", "warnings.clear", "modlogs.edit"})
+        self.assertEqual(senior_extra, {"softban", "warnings.clear", "modlogs.edit", "feedback.high"})
         for admin_only in ("ban", "unban"):
             self.assertNotIn(admin_only, perms["senior_moderator"])
             self.assertIn(admin_only, perms["administrator"])
@@ -1068,6 +1070,501 @@ class TierAndStaffTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(" … and ", shown)
         listed = shown.split(" … and ")[0].count("<@")
         self.assertEqual(int(shown.rsplit("and ", 1)[1].split()[0]), 300 - listed)  # the "N more" count is exact
+
+
+class FeedbackServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        from core.feedback import FeedbackService
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = Database(Path(self.tmp.name) / "t.db")
+        await self.db.connect()
+        self.fb = FeedbackService(self.db)
+
+    async def asyncTearDown(self):
+        await self.db.close()
+        self.tmp.cleanup()
+
+    async def _new(self, kind="suggestion", thread_id=None, guild_id=1, author_id=2, title="T"):
+        thread_id = thread_id or (100 + len(await self.fb.list(guild_id)) + (0 if guild_id == 1 else 50))
+        return await self.fb.create(guild_id=guild_id, kind=kind, thread_id=thread_id, author_id=author_id, title=title, content="body")
+
+    async def test_numbers_are_per_server_and_kind(self):
+        a, b, c = await self._new(), await self._new(), await self._new("bug")
+        d = await self._new(guild_id=2)
+        self.assertEqual([a.code, b.code, c.code, d.code], ["S-0001", "S-0002", "B-0001", "S-0001"])
+        self.assertEqual(a.status, "pending")
+        with self.assertRaises(ModerationError):  # the same forum post twice
+            await self.fb.create(guild_id=1, kind="suggestion", thread_id=a.thread_id, author_id=2, title="x", content="")
+
+    async def test_only_allowed_transitions_and_only_once(self):
+        sub = await self._new()
+        with self.assertRaises(ModerationError):  # can't approve before high staff saw it
+            await self.fb.transition(sub.id, "queued", actor_id=9, rating=3)
+        await self.fb.transition(sub.id, "high_review", actor_id=9, note="internal", clear_claim=True)
+        queued = await self.fb.transition(sub.id, "queued", actor_id=8, rating=4)
+        self.assertEqual((queued.status, queued.rating), ("queued", 4))
+        self.assertIsNone(queued.note)  # the internal note for high staff doesn't follow the post to the author
+        with self.assertRaises(ModerationError):  # a second, racing decision loses
+            await self.fb.transition(sub.id, "declined", actor_id=7)
+        with self.assertRaises(ModerationError):
+            await self.fb.transition(sub.id, "cannot_reproduce", actor_id=7)
+        await self.fb.transition(sub.id, "done", actor_id=6)
+        self.assertEqual([e["action"] for e in await self.fb.events(sub.id)][:2], ["done", "queued"])
+
+    async def test_reopen_and_reply_go_back_to_pending(self):
+        sub = await self._new()
+        await self.fb.transition(sub.id, "needs_info", actor_id=9, note="logs?")
+        back = await self.fb.transition(sub.id, "pending", actor_id=2, note=None)
+        self.assertEqual(back.status, "pending")
+        await self.fb.transition(sub.id, "invalid", actor_id=9)
+        again = await self.fb.transition(sub.id, "pending", actor_id=8, rating=None, clear_claim=True)
+        self.assertEqual(again.status, "pending")
+        with self.assertRaises(ModerationError):  # reopening a post that is already pending
+            await self.fb.transition(sub.id, "pending", actor_id=8)
+
+    async def test_claim_release_and_takeover(self):
+        sub = await self._new()
+        s, claimed = await self.fb.claim(sub.id, 5)
+        self.assertTrue(claimed)
+        with self.assertRaises(ModerationError):
+            await self.fb.claim(sub.id, 6)
+        s, claimed = await self.fb.claim(sub.id, 6, override=True)
+        self.assertEqual((s.claimed_by, claimed), (6, True))
+        s, claimed = await self.fb.claim(sub.id, 6)  # pressing it again releases
+        self.assertEqual((s.claimed_by, claimed), (None, False))
+        await self.fb.claim(sub.id, 5)
+        forwarded = await self.fb.transition(sub.id, "high_review", actor_id=5, clear_claim=True)
+        self.assertIsNone(forwarded.claimed_by)
+        with self.assertRaises(ModerationError):
+            await self.fb.claim(sub.id, 5)
+
+    async def test_votes_toggle_and_change(self):
+        sub = await self._new()
+        self.assertEqual(await self.fb.vote(sub.id, 5, 1), (1, 0))
+        self.assertEqual(await self.fb.vote(sub.id, 6, -1), (1, 1))
+        self.assertEqual(await self.fb.vote(sub.id, 6, 1), (2, 0))  # changed their mind
+        self.assertEqual(await self.fb.vote(sub.id, 5, 1), (1, 0))  # same button again takes it back
+        self.assertEqual(await self.fb.votes(sub.id), (1, 0))
+
+    async def test_find_by_code_link_and_thread_id(self):
+        s, b = await self._new(thread_id=111111111111111111), await self._new("bug", thread_id=222222222222222222)
+        self.assertEqual((await self.fb.find(1, "S-0001")).id, s.id)
+        self.assertEqual((await self.fb.find(1, "b1")).id, b.id)
+        self.assertEqual((await self.fb.find(1, "#0001", "bug")).id, b.id)
+        self.assertEqual((await self.fb.find(1, "https://discord.com/channels/1/111111111111111111")).id, s.id)
+        self.assertEqual((await self.fb.find(1, "222222222222222222")).id, b.id)
+        self.assertIsNone(await self.fb.find(1, "1"))  # S-0001 and B-0001 both exist: too vague
+        self.assertIsNone(await self.fb.find(2, "S-0001"))  # another server
+        self.assertIsNone(await self.fb.find(1, "nonsense"))
+
+    async def test_queue_is_sorted_by_priority_with_deferred_last(self):
+        subs = [await self._new() for _ in range(4)]
+        for sub, rating in zip(subs, (2, 5, 3, 5)):
+            await self.fb.transition(sub.id, "high_review", actor_id=1)
+            await self.fb.transition(sub.id, "queued", actor_id=1, rating=rating)
+        await self.fb.transition(subs[3].id, "deferred", actor_id=1)
+        await self.fb.transition(subs[0].id, "in_progress", actor_id=1)
+        order = [(s.code, s.rating, s.status) for s in await self.fb.queue(1)]
+        self.assertEqual([c for c, _, _ in order], ["S-0002", "S-0003", "S-0001", "S-0004"])
+
+    async def test_waiting_and_expiry_queries(self):
+        old, fresh = await self._new(), await self._new()
+        long_ago = int(time.time()) - 8 * 86400
+        await self.db.execute("UPDATE feedback SET status_changed_at = ? WHERE id = ?", (long_ago, old.id))
+        self.assertEqual([s.id for s in await self.fb.waiting(1, "pending", int(time.time()) - 86400)], [old.id])
+        await self.fb.transition(old.id, "needs_info", actor_id=1)
+        await self.db.execute("UPDATE feedback SET status_changed_at = ? WHERE id = ?", (long_ago, old.id))
+        self.assertEqual([s.id for s in await self.fb.expired_needs_info(int(time.time()) - 7 * 86400)], [old.id])
+
+    async def test_tag_names_fit_discord_limits(self):
+        from core.feedback import required_tags
+        for kind in ("suggestion", "bug"):
+            tags = required_tags(kind)
+            self.assertLessEqual(len(tags), 20)
+            self.assertTrue(all(len(name) <= 20 for name, _ in tags), kind)
+            self.assertEqual(len({name for name, _ in tags}), len(tags))
+
+
+class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
+    """The whole review flow against fake Discord objects and a real database."""
+
+    STAFF, HIGH, DEV, FORUM, BUGS = 11, 12, 13, 10, 14
+
+    async def asyncSetUp(self):
+        import itertools
+        from unittest.mock import AsyncMock, MagicMock
+        from bot import ModBot
+        from core.feedback import required_tags
+        self.AsyncMock, self.MagicMock = AsyncMock, MagicMock
+        self.tmp = tempfile.TemporaryDirectory()
+        self.bot = ModBot(make_settings(Path(self.tmp.name)))
+        await self.bot.db.connect()
+        self.sent, self.edits, self.replies = {}, [], []
+        self.channels = {}
+
+        def text_channel(cid):
+            ch = MagicMock(spec=discord.TextChannel)
+            ch.id, ch.mention = cid, f"<#{cid}>"
+            ids = itertools.count(cid * 1000)
+
+            async def send(**kw):
+                self.sent.setdefault(cid, []).append(kw)
+                return SimpleNamespace(id=next(ids))
+            ch.send = AsyncMock(side_effect=send)
+
+            def partial(mid):
+                p = MagicMock()
+                async def edit(**kw):
+                    self.edits.append((cid, mid, kw))
+                async def reply(*a, **kw):
+                    self.replies.append((cid, mid, a))
+                p.edit, p.reply = AsyncMock(side_effect=edit), AsyncMock(side_effect=reply)
+                return p
+            ch.get_partial_message = partial
+            return ch
+
+        for cid in (self.STAFF, self.HIGH, self.DEV):
+            self.channels[cid] = text_channel(cid)
+        self.guild = SimpleNamespace(
+            id=1, name="G", icon=None, owner_id=5, get_channel_or_thread=lambda cid: self.channels.get(cid),
+            me=SimpleNamespace(id=1000),
+        )
+        for kind, fid in (("suggestion", self.FORUM), ("bug", self.BUGS)):
+            forum = MagicMock(spec=discord.ForumChannel)
+            forum.id, forum.mention = fid, f"<#{fid}>"
+            forum.available_tags = [SimpleNamespace(name=n) for n, _ in required_tags(kind)]
+            self.channels[fid] = forum
+        for key, cid in (("feedback.suggestions", self.FORUM), ("feedback.bugs", self.BUGS), ("feedback.staff", self.STAFF),
+                         ("feedback.high", self.HIGH), ("feedback.dev", self.DEV)):
+            await self.bot.db.set_setting(1, key, cid)
+
+        self.dms = []
+        self.dm_fails = False
+
+        async def dm(**kw):
+            if self.dm_fails:
+                raise discord.Forbidden(SimpleNamespace(status=403, reason="x"), "closed")
+            self.dms.append(kw)
+        self.author = SimpleNamespace(id=2, name="author", bot=False, display_name="Author", send=AsyncMock(side_effect=dm))
+        self.bot.get_user = lambda uid: self.author if uid == 2 else None
+        self.owner = SimpleNamespace(id=999, name="boss", display_name="Boss", display_avatar=SimpleNamespace(url="https://x/y.png"))
+        self.thread_edits, self.thread_sent, self.thread_partial_edits = [], [], []
+
+    async def asyncTearDown(self):
+        await self.bot.close()
+        self.tmp.cleanup()
+
+    def _thread(self, tid=500, name="More ranks", parent=None, kind="suggestion"):
+        t = self.MagicMock(spec=discord.Thread)
+        t.id, t.name, t.owner_id, t.parent_id, t.guild = tid, name, 2, parent or (self.FORUM if kind == "suggestion" else self.BUGS), self.guild
+        t.applied_tags, t.archived, t.locked = [], False, False
+
+        async def edit(**kw):
+            self.thread_edits.append(kw)
+        async def send(**kw):
+            self.thread_sent.append(kw)
+            return SimpleNamespace(id=7000 + len(self.thread_sent))
+        t.edit, t.send = self.AsyncMock(side_effect=edit), self.AsyncMock(side_effect=send)
+        t.fetch_message = self.AsyncMock(return_value=SimpleNamespace(content="Please add more ranks", attachments=[], author=SimpleNamespace(id=2)))
+
+        def partial(mid):
+            p = self.MagicMock()
+            async def pedit(**kw):
+                self.thread_partial_edits.append((mid, kw))
+            p.edit = self.AsyncMock(side_effect=pedit)
+            return p
+        t.get_partial_message = partial
+        self.channels[tid] = t
+        return t
+
+    async def _intake(self, kind="suggestion", **kw):
+        from core.feedback_ui import intake
+        return await intake(self.bot, self._thread(kind=kind, **kw), kind)
+
+    def _member(self, uid, role):
+        class M(discord.Member):  # type: ignore[misc]
+            id = property(lambda s: uid)
+            roles = property(lambda s: [SimpleNamespace(id=role)])
+            guild = property(lambda s: SimpleNamespace(id=1, owner_id=5))
+            def __init__(s): pass
+        return M()
+
+    def _tag_names(self, edit):
+        return [t.name for t in edit.get("applied_tags", [])]
+
+    # ── intake ───────────────────────────────────────────────────────
+    async def test_new_post_gets_id_tag_status_message_and_staff_card(self):
+        sub = await self._intake()
+        self.assertEqual((sub.code, sub.status, sub.author_id), ("S-0001", "pending", 2))
+        first_edit = self.thread_edits[0]
+        self.assertEqual(first_edit["name"], "[S-0001] More ranks")
+        self.assertEqual(self._tag_names(first_edit), ["Pending Review"])
+        status = self.thread_sent[0]
+        self.assertIn("S-0001", status["embed"].title)
+        self.assertEqual([c.item.custom_id for c in status["view"].children], [f"fb:up:{sub.id}", f"fb:down:{sub.id}"])
+        card = self.sent[self.STAFF][0]
+        self.assertIn("Please add more ranks", card["embed"].description)
+        self.assertEqual([c.item.custom_id.split(":")[1] for c in card["view"].children], ["claim", "forward", "details", "duplicate", "reject"])
+        stored = await self.bot.feedback.get(sub.id)
+        self.assertIsNotNone(stored.status_message_id)
+        self.assertEqual(stored.staff_channel_id, self.STAFF)
+        self.assertIsNone(await self._intake_again(sub))
+
+    async def _intake_again(self, sub):
+        from core.feedback_ui import intake
+        return await intake(self.bot, self._thread(tid=sub.thread_id), "suggestion")  # same post twice: ignored
+
+    async def test_bug_cards_have_cannot_reproduce_and_me_too(self):
+        sub = await self._intake("bug", tid=600, name="Crash")
+        self.assertEqual(sub.code, "B-0001")
+        self.assertEqual([c.item.custom_id.split(":")[1] for c in self.thread_sent[0]["view"].children], ["me"])
+        self.assertIn("norepro", [c.item.custom_id.split(":")[1] for c in self.sent[self.STAFF][0]["view"].children])
+
+    # ── the whole path ───────────────────────────────────────────────
+    async def test_suggestion_from_post_to_implemented(self):
+        from core.feedback_ui import perform
+        sub = await self._intake()
+        await perform(self.bot, self.guild, self.owner, sub.id, "claim")
+        self.assertEqual((await self.bot.feedback.get(sub.id)).claimed_by, 999)
+
+        await perform(self.bot, self.guild, self.owner, sub.id, "forward", note="looks solid")
+        self.assertEqual((await self.bot.feedback.get(sub.id)).status, "high_review")
+        high = self.sent[self.HIGH][0]
+        self.assertIn("looks solid", [f.value for f in high["embed"].fields if f.name == "Latest note"][0])
+        self.assertEqual([c.item.custom_id.split(":")[1] for c in high["view"].children], ["approve", "decline", "refresh"])
+        staff_card_edit = [e for e in self.edits if e[0] == self.STAFF][-1]
+        self.assertIsNone(staff_card_edit[2]["view"])  # the staff card loses its buttons
+
+        with self.assertRaises(ModerationError):  # only 1-5
+            await perform(self.bot, self.guild, self.owner, sub.id, "approve", rating=9)
+        await perform(self.bot, self.guild, self.owner, sub.id, "approve", rating=4, note="great idea")
+        got = await self.bot.feedback.get(sub.id)
+        self.assertEqual((got.status, got.rating), ("queued", 4))
+        dev = self.sent[self.DEV][0]
+        self.assertEqual([c.item.custom_id.split(":")[1] for c in dev["view"].children], ["start", "done", "defer", "wontdo"])
+        self.assertIn("4/5", [f.value for f in dev["embed"].fields if f.name == "Priority"][0])
+        self.assertEqual(self._tag_names(self.thread_edits[-1]), ["Developer Queue", "Priority 4"])
+        self.assertIn("approved", self.dms[-1]["embed"].title.lower())
+        self.assertIn("great idea", self.dms[-1]["embed"].fields[-1].value)
+
+        await perform(self.bot, self.guild, self.owner, sub.id, "start")
+        dev_edit = [e for e in self.edits if e[0] == self.DEV][-1][2]
+        self.assertTrue(dev_edit["view"].children[0].item.disabled)  # Start is greyed out now
+        self.assertFalse(self.thread_edits[-1].get("locked", False))
+        await perform(self.bot, self.guild, self.owner, sub.id, "done")
+        self.assertEqual((await self.bot.feedback.get(sub.id)).status, "done")
+        self.assertTrue(self.thread_edits[-1]["locked"] and self.thread_edits[-1]["archived"])  # finished: locked
+        self.assertIsNone([p for p in self.thread_partial_edits][-1][1]["view"])  # vote buttons removed
+        self.assertEqual(len(self.dms), 3)  # approved, started, implemented
+        history = [e["action"] for e in await self.bot.feedback.events(sub.id, 20)]
+        self.assertEqual(history[:4], ["done", "start", "approve", "forward"])
+
+    async def test_rejecting_twice_only_works_once_and_locks_the_post(self):
+        from core.feedback_ui import perform
+        sub = await self._intake()
+        await perform(self.bot, self.guild, self.owner, sub.id, "reject", note="spam")
+        self.assertTrue(self.thread_edits[-1]["locked"])
+        self.assertEqual((await self.bot.feedback.get(sub.id)).status, "invalid")
+        with self.assertRaises(ModerationError):
+            await perform(self.bot, self.guild, self.owner, sub.id, "reject", note="again")
+        self.assertEqual(len(self.dms), 1)
+
+    async def test_request_details_pings_author_and_their_reply_returns_it_to_staff(self):
+        from core.feedback_ui import author_replied, perform
+        sub = await self._intake()
+        await perform(self.bot, self.guild, self.owner, sub.id, "details", note="Which map?")
+        self.assertEqual((await self.bot.feedback.get(sub.id)).status, "needs_info")
+        asked = self.thread_sent[-1]
+        self.assertEqual(asked["content"], "<@2>")  # always pinged: this is where they answer
+        self.assertIn("Which map?", asked["embed"].fields[-1].value)
+        self.assertFalse(self.thread_edits[-1]["locked"])  # still open for the reply
+        self.assertTrue(await author_replied(self.bot, self.guild, sub.id))
+        self.assertEqual((await self.bot.feedback.get(sub.id)).status, "pending")
+        self.assertEqual(self._tag_names(self.thread_edits[-1]), ["Pending Review"])
+        self.assertEqual(len(self.replies), 1)  # "the author replied" under the staff card
+        self.assertFalse(await author_replied(self.bot, self.guild, sub.id))  # a second message does nothing
+
+    async def test_closed_dms_ping_the_author_in_the_post(self):
+        from core.feedback_ui import perform
+        sub = await self._intake()
+        self.dm_fails = True
+        await perform(self.bot, self.guild, self.owner, sub.id, "reject", note="no")
+        self.assertEqual(self.thread_sent[-1]["content"], "<@2>")
+        self.dm_fails = False
+
+    async def test_duplicate_links_to_the_original(self):
+        from core.feedback_ui import perform
+        first = await self._intake(tid=500)
+        second = await self._intake(tid=501, name="Same thing")
+        with self.assertRaises(ModerationError):
+            await perform(self.bot, self.guild, self.owner, second.id, "duplicate", original="S-0002")  # itself
+        with self.assertRaises(ModerationError):
+            await perform(self.bot, self.guild, self.owner, second.id, "duplicate", original="B-0001")  # wrong type
+        with self.assertRaises(ModerationError):
+            await perform(self.bot, self.guild, self.owner, second.id, "duplicate", original="gibberish")
+        await perform(self.bot, self.guild, self.owner, second.id, "duplicate", original="s-1")
+        got = await self.bot.feedback.get(second.id)
+        self.assertEqual((got.status, got.duplicate_of), ("duplicate", first.id))
+        self.assertIn("S-0001", self.dms[-1]["embed"].description)
+
+    async def test_reopen_unlocks_and_returns_to_staff(self):
+        from core.feedback_ui import perform, reopen
+        sub = await self._intake()
+        await perform(self.bot, self.guild, self.owner, sub.id, "forward")
+        await perform(self.bot, self.guild, self.owner, sub.id, "approve", rating=5)
+        await perform(self.bot, self.guild, self.owner, sub.id, "wontdo", note="no")
+        self.assertTrue(self.thread_edits[-1]["locked"])
+        back = await reopen(self.bot, self.guild, self.owner, sub.id, "mistake")
+        self.assertEqual((back.status, back.rating), ("pending", None))
+        self.assertFalse(self.thread_edits[-1]["locked"])
+        self.assertEqual(self._tag_names(self.thread_edits[-1]), ["Pending Review"])
+        staff_edit = [e for e in self.edits if e[0] == self.STAFF][-1][2]
+        self.assertEqual(len(staff_edit["view"].children), 5)  # the old staff card has its buttons again
+        self.assertIsNone([e for e in self.edits if e[0] == self.DEV][-1][2]["view"])  # the dev card is closed
+
+    async def test_unanswered_requests_expire(self):
+        from core.feedback_ui import expire_needs_info, perform
+        sub = await self._intake()
+        await perform(self.bot, self.guild, self.owner, sub.id, "details", note="?")
+        self.bot.get_guild = lambda gid: self.guild
+        self.assertFalse(await self.bot.feedback.expired_needs_info(int(time.time()) - 7 * 86400))
+        await self.bot.db.execute("UPDATE feedback SET status_changed_at = ? WHERE id = ?", (int(time.time()) - 8 * 86400, sub.id))
+        (old,) = await self.bot.feedback.expired_needs_info(int(time.time()) - 7 * 86400)
+        self.assertTrue(await expire_needs_info(self.bot, old, 7))
+        got = await self.bot.feedback.get(sub.id)
+        self.assertEqual(got.status, "invalid")
+        self.assertIn("7 days", got.note)
+        self.assertFalse(await expire_needs_info(self.bot, old, 7))  # already closed
+
+    async def test_deleted_card_is_posted_again(self):
+        from core.feedback_ui import sync_cards
+        sub = await self._intake()
+        staff = self.channels[self.STAFF]
+        original = staff.get_partial_message
+
+        def gone(mid):
+            p = original(mid)
+            p.edit = self.AsyncMock(side_effect=discord.NotFound(SimpleNamespace(status=404, reason="x"), "Unknown Message"))
+            return p
+        staff.get_partial_message = gone
+        await sync_cards(self.bot, self.guild, await self.bot.feedback.get(sub.id))
+        self.assertEqual(len(self.sent[self.STAFF]), 2)
+
+    async def test_foreign_tags_are_kept_and_five_is_the_limit(self):
+        from core.feedback_ui import _wanted_tags
+        sub = await self._intake()
+        forum = self.channels[self.FORUM]
+        thread = self._thread(tid=900)
+        thread.applied_tags = [SimpleNamespace(name=f"mine{i}") for i in range(5)] + [SimpleNamespace(name="Pending Review")]
+        await self.bot.feedback.transition(sub.id, "high_review", actor_id=1)
+        await self.bot.feedback.transition(sub.id, "queued", actor_id=1, rating=3)
+        tags = _wanted_tags(forum, thread, await self.bot.feedback.get(sub.id))
+        self.assertEqual([t.name for t in tags], ["mine0", "mine1", "mine2", "Developer Queue", "Priority 3"])
+
+    async def test_ensure_tags_creates_missing_and_refuses_overflow(self):
+        from core.feedback_ui import ensure_tags
+        forum = self.MagicMock(spec=discord.ForumChannel)
+        forum.mention, forum.available_tags, forum.edit = "<#1>", [], self.AsyncMock()
+        self.assertEqual(await ensure_tags(forum, "suggestion"), 16)
+        tags = forum.edit.call_args.kwargs["available_tags"]
+        self.assertTrue(all(t.moderated for t in tags))
+        self.assertEqual(await ensure_tags(self.channels[self.FORUM], "suggestion"), 0)  # already there
+        crowded = self.MagicMock(spec=discord.ForumChannel)
+        crowded.mention, crowded.available_tags = "<#2>", [SimpleNamespace(name=f"t{i}") for i in range(10)]
+        with self.assertRaises(ModerationError):
+            await ensure_tags(crowded, "suggestion")
+
+    # ── who may press what ───────────────────────────────────────────
+    async def test_authorization(self):
+        from core.feedback_ui import authorize
+        sub = await self._intake()
+        trial, mod, senior, admin = (self._member(i, r) for i, r in ((41, 40), (31, 30), (26, 25), (21, 20)))
+        await self.bot.permissions.grant(1, "feedback.dev", 77)
+        developer = self._member(78, 77)
+
+        async def allowed(member, action, s=sub):
+            try:
+                await authorize(self.bot, member, s, action)
+                return True
+            except ModerationError:
+                return False
+
+        self.assertFalse(await allowed(trial, "claim"))
+        self.assertTrue(await allowed(mod, "claim") and await allowed(mod, "reject"))
+        self.assertFalse(await allowed(mod, "approve"))  # high staff only
+        self.assertTrue(await allowed(senior, "approve") and await allowed(admin, "decline"))
+        self.assertFalse(await allowed(senior, "start"))  # the developer's buttons
+        self.assertTrue(await allowed(developer, "start") and await allowed(developer, "wontdo"))
+        self.assertFalse(await allowed(developer, "reject"))
+        self.assertTrue(await allowed(self.owner, "start") and await allowed(self.owner, "approve"))
+        author_as_mod = self._member(2, 30)  # staff can't review their own post
+        self.assertFalse(await allowed(author_as_mod, "forward"))
+        claimed, _ = await self.bot.feedback.claim(sub.id, 31)
+        self.assertFalse(await allowed(self._member(32, 30), "forward", claimed))  # someone else's claim
+        self.assertTrue(await allowed(self._member(32, 30), "claim", claimed))  # (the claim itself is refused later)
+        self.assertTrue(await allowed(senior, "forward", claimed))  # high staff may override
+        self.assertTrue(await allowed(mod, "forward", claimed))  # the claimer
+
+    async def test_vote_buttons(self):
+        from core.feedback_ui import FeedbackButton
+        sub = await self._intake()
+        responded = []
+
+        def interaction(uid):
+            async def edit_message(**kw):
+                responded.append(("edit", kw))
+            async def send_message(**kw):
+                responded.append(("msg", kw))
+            return SimpleNamespace(
+                client=self.bot, guild=self.guild, user=SimpleNamespace(id=uid), extras={},
+                response=SimpleNamespace(edit_message=edit_message, send_message=send_message, is_done=lambda: False),
+            )
+        await FeedbackButton("up", sub.id).callback(interaction(5))
+        await FeedbackButton("down", sub.id).callback(interaction(6))
+        kind, payload = responded[-1]
+        self.assertEqual(kind, "edit")
+        self.assertIn("👍 1  ·  👎 1", [f.value for f in payload["embed"].fields if f.name == "Votes"][0])
+        await FeedbackButton("up", sub.id).callback(interaction(2))  # the author can't vote
+        self.assertEqual(responded[-1][0], "msg")
+        self.assertIn("own post", responded[-1][1]["embed"].description)
+
+    async def test_buttons_survive_a_restart(self):
+        from core.feedback_ui import FeedbackButton
+        for custom_id in ("fb:up:3", "fb:me:3", "fb:claim:12", "fb:forward:1", "fb:details:1", "fb:duplicate:1", "fb:reject:1",
+                          "fb:norepro:1", "fb:approve:1", "fb:decline:1", "fb:refresh:1", "fb:start:1", "fb:done:1",
+                          "fb:defer:1", "fb:wontdo:1", "fb:down:9"):
+            match = FeedbackButton.__discord_ui_compiled_template__.fullmatch(custom_id)
+            self.assertIsNotNone(match, custom_id)
+            item = await FeedbackButton.from_custom_id(None, None, match)
+            self.assertEqual(item.item.custom_id, custom_id)
+
+    # ── reminders ────────────────────────────────────────────────────
+    async def test_reminder_lists_overdue_posts_once_a_day(self):
+        from unittest.mock import PropertyMock, patch
+        from bot import ModBot
+        from cogs.feedback import FeedbackCog
+        sub = await self._intake()
+        await self.bot.permissions.grant(1, "feedback", 30)
+        cog = FeedbackCog(self.bot)
+        with patch.object(ModBot, "guilds", new_callable=PropertyMock, return_value=[self.guild]):
+            await cog._remind()
+            self.assertNotIn("content", [k for kw in self.sent[self.STAFF][1:] for k in kw])  # nothing: it isn't overdue yet
+            self.assertEqual(len(self.sent[self.STAFF]), 1)
+            await self.bot.db.execute("UPDATE feedback SET status_changed_at = ? WHERE id = ?", (int(time.time()) - 30 * 3600, sub.id))
+            await cog._remind()
+            await cog._remind()  # the same day: no second reminder
+        self.assertEqual(len(self.sent[self.STAFF]), 2)
+        reminder = self.sent[self.STAFF][1]
+        self.assertIn("<@&30>", reminder["content"])
+        self.assertIn("S-0001", reminder["embed"].description)
+        self.assertEqual(len(self.sent.get(self.HIGH, [])), 0)
+
+    async def test_posts_are_ignored_until_all_review_channels_exist(self):
+        from cogs.feedback import FeedbackCog
+        cog = FeedbackCog(self.bot)
+        self.assertTrue(await cog._ready(1))
+        await self.bot.db.set_setting(1, "feedback.dev", None)
+        self.assertFalse(await cog._ready(1))
 
 
 if __name__ == "__main__":
