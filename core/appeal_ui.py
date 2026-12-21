@@ -136,6 +136,7 @@ class AppealStartButton(
 
     async def callback(self, interaction: discord.Interaction) -> None:
         bot = _bot(interaction)
+        log.info("Appeal button pressed by %s (server %s, %s)", interaction.user.id, self.guild_id, self.kind)
         try:
             guild = bot.get_guild(self.guild_id)
             if guild is None:
