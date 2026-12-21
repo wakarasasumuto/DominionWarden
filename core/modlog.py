@@ -1,10 +1,12 @@
 """Posting events to the configured log channels (never raises).
 
-Three kinds of log channel exist per server:
+Five kinds of log channel exist per server:
 
-* ``moderation`` - punishments and case management (``/config logchannel``)
-* ``messages``   - message edits / deletions        (``/logs messages``)
-* ``members``    - joins / leaves                    (``/logs members``)
+* ``moderation`` - punishments and case management only (``/config punishmentlog``)
+* ``messages``   - message edits / deletions            (``/logs messages``)
+* ``members``    - joins / leaves                        (``/logs members``)
+* ``server``     - channel, role, member, voice changes  (``/logs server``)
+* ``bot``        - startup, commands, errors, setup      (``/logs bot``)
 """
 from __future__ import annotations
 
@@ -22,8 +24,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-Kind = Literal["moderation", "messages", "members"]
-SETTING_KEYS: dict[str, str] = {"messages": "log.messages", "members": "log.members"}
+Kind = Literal["moderation", "messages", "members", "server", "bot"]
+SETTING_KEYS: dict[str, str] = {"messages": "log.messages", "members": "log.members", "server": "log.server", "bot": "log.bot"}
 
 
 class ModLogger:
@@ -130,6 +132,22 @@ class ModLogger:
             title, color=color or embeds.COLORS["config"], description=description, fields=fields, actor=actor
         )
         return await self.send(guild, embed)
+
+    async def log_bot(
+        self,
+        guild: discord.Guild,
+        *,
+        title: str,
+        color: int | None = None,
+        description: str | None = None,
+        fields: Iterable[Field] = (),
+        actor: discord.abc.User | None = None,
+    ) -> bool:
+        """Like ``log_event``, but for the bot log. Never falls back to the punishment log."""
+        embed = embeds.event_embed(
+            title, color=color or embeds.COLORS["config"], description=description, fields=fields, actor=actor
+        )
+        return await self.send_kind(guild, "bot", embed)
 
     async def log_failure(
         self,

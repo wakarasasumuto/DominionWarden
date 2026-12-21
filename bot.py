@@ -133,7 +133,7 @@ class ModTree(app_commands.CommandTree):
             log.error("Unhandled error in /%s (ref %s)", command, reference, exc_info=original)
             message = f"An unexpected error occurred. Reference: `{reference}`"
             if interaction.guild is not None:
-                await bot.modlog.log_event(
+                await bot.modlog.log_bot(
                     interaction.guild,
                     title="Unexpected bot error",
                     color=embeds.COLORS["failure"],

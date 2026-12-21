@@ -7,7 +7,7 @@ Two screens inside one message:
   delete, remove warning, clear all warnings)
 
 Permissions are re-checked at click time, every management action is written to the
-``case_audit`` table and posted to the moderation log.
+``case_audit`` table and posted to the punishment log.
 """
 from __future__ import annotations
 

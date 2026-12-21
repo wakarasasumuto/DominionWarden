@@ -288,8 +288,8 @@ class CogLoadingTests(unittest.IsolatedAsyncioTestCase):
                 await bot.load_extension(ext)
             names = {c.qualified_name for c in bot.tree.walk_commands()}
             expected = {"ban", "kick", "unban", "mute", "unmute", "softban", "purge", "slowmode", "warn",
-                        "warnings", "modlogs", "case", "config logchannel", "config grant", "config revoke",
-                        "config permissions", "config view", "logs messages", "logs members", "logs status",
+                        "warnings", "modlogs", "case", "config punishmentlog", "config grant", "config revoke",
+                        "config permissions", "config view", "logs messages", "logs members", "logs status", "logs server", "logs bot",
                         "channel appeals", "ticket panel", "ticket list", "ticket stats", "ticket forceclose",
                         "ticket log", "ticket category", "ticket discord", "ticket ingame", "ticket staffreport", "staff",
                         "feedback setup", "feedback disable", "feedback view", "feedback info", "feedback list",
@@ -1262,19 +1262,19 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
         review.send = self.AsyncMock()
         review.permissions_for = lambda me: SimpleNamespace(view_channel=True, send_messages=True, embed_links=True, attach_files=True)
         self.channels[20] = review
-        self.bot.modlog.log_event = self.AsyncMock(return_value=True)
+        self.bot.modlog.log_bot = self.AsyncMock(return_value=True)
 
-        # not set: falls back to the moderation log
+        # not set: falls back to the bot log
         await feedback_ui.log_feedback_event(self.bot, self.guild, title="x")
-        self.bot.modlog.log_event.assert_awaited_once()
+        self.bot.modlog.log_bot.assert_awaited_once()
         review.send.assert_not_awaited()
 
         # set: goes to #review-logs only
-        self.bot.modlog.log_event.reset_mock()
+        self.bot.modlog.log_bot.reset_mock()
         await self.bot.db.set_setting(1, SETTING_LOG, 20)
         self.assertTrue(await feedback_ui.log_feedback_event(self.bot, self.guild, title="y"))
         review.send.assert_awaited_once()
-        self.bot.modlog.log_event.assert_not_awaited()
+        self.bot.modlog.log_bot.assert_not_awaited()
 
     def _thread(self, tid=500, name="More ranks", parent=None, kind="suggestion"):
         t = self.MagicMock(spec=discord.Thread)
@@ -1812,7 +1812,7 @@ class PublicReplyTests(unittest.IsolatedAsyncioTestCase):
         return calls[0]["ephemeral"]
 
     async def test_config_changes_are_public_but_lookups_stay_private(self):
-        for name in ("ban", "staff", "config grant", "config revoke", "config logchannel", "channel appeals",
+        for name in ("ban", "staff", "config grant", "config revoke", "config punishmentlog", "channel appeals",
                      "feedback setup", "feedback disable", "ticket log", "ticket discord"):
             self.assertFalse(await self._ephemeral(name), name)
         for name in ("config view", "config permissions", "feedback view", "feedback list", "feedback queue",

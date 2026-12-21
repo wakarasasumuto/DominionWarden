@@ -270,7 +270,7 @@ def action_result_embed(
         notes.append("Member notified by DM")
     elif dm_sent is False:
         notes.append("Could not DM the member (DMs closed)")
-    notes.append("Logged to the moderation log" if logged else "Could not post to the log channel - check /config view")
+    notes.append("Logged to the punishment log" if logged else "Could not post to the punishment log - check /config view")
     embed.set_footer(text=" · ".join(notes))
     return embed
 

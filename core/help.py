@@ -171,11 +171,11 @@ TOPICS: tuple[Topic, ...] = (
     _t("feedback reopen", "feedback", ("feedback.high",), "Sends any post back to staff review, for example after a wrong decision.", "The note you give is shown in the log."),
     _t("feedback setup", "feedback", ("config",), "Only the channels you give are changed, so you can run it in several steps.",
        "Posts are picked up once `staff_reviews`, `high_staff_reviews` and `developer_queue` are all set."),
-    _t("feedback reviewlogs", "feedback", ("config",), "Sends every feedback log (decisions, setup changes) to this channel instead of the moderation log. Run it without a channel to go back."),
+    _t("feedback reviewlogs", "feedback", ("config",), "Sends every feedback log (decisions, setup changes) to this channel instead of the bot log. Run it without a channel to go back."),
     _t("feedback disable", "feedback", ("config",), "Stops new posts from being picked up. Posts already in the system keep their buttons."),
     _t("feedback view", "feedback", ("config",), "Shows the channels, what is still missing and which roles can do what."),
     # ── config ────────────────────────────────────────────────────────
-    _t("config logchannel", "config", ("config",), "The moderation log. Run it without a channel to go back to the default from `.env`.",
+    _t("config punishmentlog", "config", ("config",), "The punishment log: bans, mutes, warnings, appeals and case changes. Run it without a channel to go back to the default from `.env`.",
        "The bot needs View Channel, Send Messages and Embed Links there."),
     _t("config grant", "config", ("config",), "Gives a role a permission on top of its rank. `/config permissions` lists all grants.",
        "Only the bot owner or the server owner can change who may use `config`.", "You can't grant anything to @everyone."),
@@ -184,6 +184,8 @@ TOPICS: tuple[Topic, ...] = (
     _t("config view", "config", ("config",), "Shows the log channels, the ranks and which Discord permissions the bot is missing."),
     _t("logs messages", "config", ("config",), "Message edits and deletions go here. " + _BLANK_OFF),
     _t("logs members", "config", ("config",), "Joins and leaves go here. " + _BLANK_OFF),
+    _t("logs server", "config", ("config",), "Channel, role, member, voice and server changes go here. Needs View Audit Log. " + _BLANK_OFF),
+    _t("logs bot", "config", ("config",), "Bot startup, commands used, errors and setup changes go here. " + _BLANK_OFF),
     _t("logs status", "config", ("config",), "Shows which log channels are set."),
     _t("channel appeals", "config", ("config",), "Appeals are posted here with Accept / Deny buttons. " + _BLANK_OFF + " That turns appeals off."),
 )

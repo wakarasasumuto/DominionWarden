@@ -20,7 +20,7 @@ Notes: `core/modlog.py` is named so to avoid clashing with Python's `logging`. W
 
 ## Database
 
-`cases` (case_id unique per guild, target_id NULL for purge/slowmode, expires_at, active, JSON metadata) · `case_counters` (never reuses IDs) · `active_mutes` (NULL expiry = permanent) · `command_permissions` (role grants) · `guild_config` (log channel) · `case_audit` (every edit/revoke/delete, survives deletion) · `guild_settings` (channels / roles / categories) · `case_evidence` · `appeals` · `tickets` + `ticket_counters`. Schema version lives in `PRAGMA user_version`; add changes as `database/migrations/002_*.sql`.
+`cases` (case_id unique per guild, target_id NULL for purge/slowmode, expires_at, active, JSON metadata) · `case_counters` (never reuses IDs) · `active_mutes` (NULL expiry = permanent) · `command_permissions` (role grants) · `guild_config` (punishment log channel) · `case_audit` (every edit/revoke/delete, survives deletion) · `guild_settings` (channels / roles / categories) · `case_evidence` · `appeals` · `tickets` + `ticket_counters`. Schema version lives in `PRAGMA user_version`; add changes as `database/migrations/002_*.sql`.
 
 ## Permission system
 
@@ -50,8 +50,8 @@ Default tiers (highest first; each tier can do everything the ones below it can)
 
 1. https://discord.com/developers/applications → **New Application** → copy the **Application ID** (`CLIENT_ID`).
 2. **Bot** tab → **Reset Token** (`DISCORD_TOKEN`) → enable **Server Members Intent** and **Message Content Intent** (both required; the latter is used to show the text of edited / deleted messages in the message log).
-3. Invite URL (scopes `bot applications.commands`; permissions: View Channels, Send Messages, Embed Links, Read Message History, Manage Messages, Manage Channels, Manage Threads, Attach Files, Kick Members, Ban Members, Moderate Members):
-   `https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&scope=bot+applications.commands&permissions=1391569529878`
+3. Invite URL (scopes `bot applications.commands`; permissions: View Channels, Send Messages, Embed Links, Read Message History, Manage Messages, Manage Channels, Manage Threads, Attach Files, Kick Members, Ban Members, Moderate Members, View Audit Log):
+   `https://discord.com/oauth2/authorize?client_id=YOUR_CLIENT_ID&scope=bot+applications.commands&permissions=1391569530006`
 4. **Move the bot's role above every role it should moderate** (Server Settings → Roles).
 5. Install and configure:
    ```
@@ -61,7 +61,7 @@ Default tiers (highest first; each tier can do everything the ones below it can)
    python bot.py
    ```
 6. Commands are registered on start (`SYNC_COMMANDS=true`). With `DEV_GUILD_ID` set they appear instantly in that server; otherwise globally (up to ~1 hour). Don't mix both for the same server or commands show twice.
-7. In Discord run `/config logchannel #mod-logs`, then `/config view` to verify.
+7. In Discord run `/config punishmentlog #mod-logs`, then `/config view` to verify.
 
 Automated offline tests: `python -m unittest discover -s tests -v`
 
@@ -118,7 +118,7 @@ Back up `data/moderation.db` (SQLite WAL: use `sqlite3 data/moderation.db ".back
 ## Evidence, avatars and replies
 
 * `/warn`, `/ban`, `/kick`, `/softban` and `/mute` accept up to three image attachments (`evidence`, `evidence_2`, `evidence_3`; PNG/JPG/GIF/WEBP, 8 MB each). They are stored under `data/evidence/` (back this folder up together with the database), posted with the case in the moderation log, and shown again in `/modlogs`, `/warnings` and `/case`. Deleting a case deletes its evidence.
-* Confirmations for punishments are posted publicly in the channel (`PUBLIC_REPLIES=true`); configuration changes (`/config grant`, `/config revoke`, `/config logchannel`, `/channel appeals`, `/feedback setup`, `/feedback disable` and the `/ticket` setup commands) are confirmed publicly too; errors, `/modlogs`, `/warnings`, `/config view` and `/config permissions` stay private. Set `PUBLIC_REPLIES=false` to make everything private again.
+* Confirmations for punishments are posted publicly in the channel (`PUBLIC_REPLIES=true`); configuration changes (`/config grant`, `/config revoke`, `/config punishmentlog`, `/channel appeals`, `/feedback setup`, `/feedback disable` and the `/ticket` setup commands) are confirmed publicly too; errors, `/modlogs`, `/warnings`, `/config view` and `/config permissions` stay private. Set `PUBLIC_REPLIES=false` to make everything private again.
 * Embeds show the member's and moderator's profile pictures; DMs show the server icon.
 
 ## Appeals
@@ -135,7 +135,7 @@ Permissions: answering needs `appeals` (administrators and moderators by default
 
 Members post in two **forum channels**; the bot gives every post an ID (`S-0042` for suggestions, `B-0017` for bugs), tags it, adds a status message with vote buttons and sends a card to staff. The card moves along: **staff review** -> **high staff review** -> **developer queue**.
 
-**Channels** (all private except the two forums): a suggestions forum, a bug reports forum, `#staff-reviews`, `#high-staff-reviews`, `#developer-queue`. Decisions are logged in the moderation log channel, or in a separate **review logs** channel if you set one with `/feedback reviewlogs` (then *all* feedback logs go there).
+**Channels** (all private except the two forums): a suggestions forum, a bug reports forum, `#staff-reviews`, `#high-staff-reviews`, `#developer-queue`. Decisions are logged in the bot log channel, or in a separate **review logs** channel if you set one with `/feedback reviewlogs` (then *all* feedback logs go there).
 
 Setup (needs `config`):
 
@@ -173,7 +173,7 @@ Staff commands (`ticket` permission: administrators and moderators by default): 
 
 ## Event logs
 
-`/logs messages #channel` (edits, deletions, bulk deletions with a text file of the cached messages) and `/logs members #channel` (joins with account age, leaves with roles and any kick/ban case). Run the command without a channel to switch a log off; `/logs status` lists all log channels. Both need the `config` permission. Messages sent before the bot started can't show their old text.
+`/logs messages #channel` (edits, deletions, bulk deletions with a text file of the cached messages) and `/logs members #channel` (joins with account age, leaves with roles and any kick/ban case). `/logs server #channel` (channel, role, member, invite, emoji and server setting changes from the audit log, plus voice join / leave / move; needs **View Audit Log**) and `/logs bot #channel` (startup, commands used, unexpected errors, setup changes). The punishment log (`/config punishmentlog`) only receives punishments, appeals and case changes. Run the command without a channel to switch a log off; `/logs status` lists all log channels. All need the `config` permission. Messages sent before the bot started can't show their old text.
 
 ## Customising messages
 

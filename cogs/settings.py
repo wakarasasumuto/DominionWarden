@@ -1,4 +1,4 @@
-"""/config - log channel and role-permission management."""
+"""/config - punishment log channel and role-permission management."""
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Optional
@@ -30,12 +30,12 @@ class ConfigCog(commands.GroupCog, name="config", description="Configure the mod
         self.bot = bot
         super().__init__()
 
-    # ── /config logchannel ───────────────────────────────────────────
-    @app_commands.command(name="logchannel", description="Set the moderation log channel (omit to reset to the .env default)")
-    @app_commands.describe(channel="Channel that receives moderation logs")
+    # ── /config punishmentlog ────────────────────────────────────────
+    @app_commands.command(name="punishmentlog", description="Set the punishment log channel (omit to reset to the .env default)")
+    @app_commands.describe(channel="Channel that receives punishment logs")
     @app_commands.guild_only()
     @require_permission("config")
-    async def logchannel(self, interaction: discord.Interaction, channel: Optional[discord.TextChannel] = None) -> None:
+    async def punishmentlog(self, interaction: discord.Interaction, channel: Optional[discord.TextChannel] = None) -> None:
         guild = interaction.guild
         moderator = interaction.user
         assert guild is not None
@@ -47,14 +47,11 @@ class ConfigCog(commands.GroupCog, name="config", description="Configure the mod
         where = channel.mention if channel else "the default from `.env`" + (
             f" (<#{self.bot.settings.log_channel_id}>)" if self.bot.settings.log_channel_id else " (none set)"
         )
-        posted = await self.bot.modlog.log_event(
-            guild,
-            actor=moderator,
-            title="Log channel changed",
-            fields=[("Changed by", embeds.user_line(moderator.id, moderator.name), True), ("New channel", where, True)],
-        )
+        fields = [("Changed by", embeds.user_line(moderator.id, moderator.name), True), ("New channel", where, True)]
+        posted = await self.bot.modlog.log_event(guild, actor=moderator, title="Punishment log channel set", fields=fields)
+        await self.bot.modlog.log_bot(guild, actor=moderator, title="Punishment log channel changed", fields=fields)
         note = "" if posted else "\nI couldn't post a test message there - check the channel and my permissions."
-        await respond(interaction, embed=embeds.success_embed(f"Moderation logs now go to {where}.{note}"))
+        await respond(interaction, embed=embeds.success_embed(f"Punishment logs now go to {where}.{note}"))
 
     # ── /config grant | revoke ───────────────────────────────────────
     @app_commands.command(name="grant", description="Allow a role to use a command / action")
@@ -90,7 +87,7 @@ class ConfigCog(commands.GroupCog, name="config", description="Configure the mod
             if not changed:
                 raise ModerationError(f"{role.mention} has no extra grant for `{key}` (tier permissions from the config file can't be revoked here).")
         verb = "granted" if grant else "revoked"
-        await self.bot.modlog.log_event(
+        await self.bot.modlog.log_bot(
             guild,
             actor=moderator,
             title=f"Permission {verb}",
@@ -138,7 +135,7 @@ class ConfigCog(commands.GroupCog, name="config", description="Configure the mod
         channel = await self.bot.modlog.resolve_channel(guild) if channel_id else None
         embed = embeds.info_embed(title="Moderation bot configuration")
         embed.add_field(
-            name="Log channel",
+            name="Punishment log",
             value=(f"<#{channel_id}>" if channel else (f"<#{channel_id}> (unavailable)" if channel_id else "Not configured")),
             inline=False,
         )

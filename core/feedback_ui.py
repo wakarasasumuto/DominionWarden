@@ -708,15 +708,15 @@ async def log_feedback_event(
 ) -> bool:
     """Log a feedback event to the review-logs channel (``/feedback reviewlogs``).
 
-    Falls back to the moderation log while no review-logs channel is set, or when it can't be reached.
+    Falls back to the bot log while no review-logs channel is set, or when it can't be reached.
     """
     channel_id = await bot.db.get_setting(guild.id, SETTING_LOG)
     if channel_id:
         embed = embeds.event_embed(title, color=color or embeds.COLORS["config"], fields=fields, actor=actor)
         if await bot.modlog.send(guild, embed, channel_id=channel_id):
             return True
-        log.warning("The review-logs channel %s is unavailable; using the moderation log instead", channel_id)
-    return await bot.modlog.log_event(guild, actor=actor, title=title, color=color, fields=fields)
+        log.warning("The review-logs channel %s is unavailable; using the bot log instead", channel_id)
+    return await bot.modlog.log_bot(guild, actor=actor, title=title, color=color, fields=fields)
 
 
 _LOG_VERBS = {"reply": "author replied", "expire": "closed (no reply)", "reopen": "reopened"}

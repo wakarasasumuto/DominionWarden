@@ -67,7 +67,7 @@ class TicketCog(commands.GroupCog, name="ticket", description="Tickets"):
         ensure_channel_permissions(target, guild, "view_channel", "send_messages", "embed_links")
         embed = embeds.ticket_panel_embed(title or DEFAULT_PANEL_TITLE, description or DEFAULT_PANEL_TEXT, list(TICKET_TYPES.values()))
         message = await target.send(embed=embed, view=panel_view())
-        await self.bot.modlog.log_event(
+        await self.bot.modlog.log_bot(
             guild, actor=interaction.user, title="Ticket panel posted",
             fields=[("Channel", target.mention, True), ("Message", f"[Jump]({message.jump_url})", True)],
         )
@@ -171,7 +171,7 @@ class TicketCog(commands.GroupCog, name="ticket", description="Tickets"):
             if missing:
                 raise ModerationError(f"In {channel.mention} I still need: " + ", ".join(f"`{m.replace('_', ' ').title()}`" for m in missing) + ".")
         await self.bot.db.set_setting(guild.id, SETTING_LOG, channel.id if channel else None)
-        await self.bot.modlog.log_event(
+        await self.bot.modlog.log_bot(
             guild, actor=interaction.user, title="Ticket log " + ("set" if channel else "turned off"),
             fields=[("Channel", channel.mention if channel else "Disabled", True)],
         )
@@ -187,7 +187,7 @@ class TicketCog(commands.GroupCog, name="ticket", description="Tickets"):
         if category is not None and not category.permissions_for(guild.me).manage_channels:
             raise ModerationError(f"I need **Manage Channels** in the category **{category.name}**.")
         await self.bot.db.set_setting(guild.id, SETTING_CATEGORY, category.id if category else None)
-        await self.bot.modlog.log_event(
+        await self.bot.modlog.log_bot(
             guild, actor=interaction.user, title="Default ticket category " + ("set" if category else "cleared"),
             fields=[("Category", category.name if category else "None", True)],
         )
@@ -216,7 +216,7 @@ class TicketCog(commands.GroupCog, name="ticket", description="Tickets"):
             await self.bot.db.set_setting(guild.id, type_setting(kind, "category"), category.id)
             changes.append(f"category set to **{category.name}**")
         if changes:
-            await self.bot.modlog.log_event(
+            await self.bot.modlog.log_bot(
                 guild, actor=interaction.user, title=f"{known.label} tickets configured",
                 description="; ".join(changes),
             )

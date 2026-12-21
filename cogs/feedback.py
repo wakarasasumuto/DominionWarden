@@ -73,7 +73,7 @@ class FeedbackCog(commands.GroupCog, name="feedback", description="Suggestions a
         for key, label in CHANNEL_LABELS.items():
             embed.add_field(name=label, value=f"<#{values[key]}>" if values[key] else "Not set", inline=True)
         log_id = await self.bot.db.get_setting(guild.id, SETTING_LOG)
-        embed.add_field(name="Review logs", value=f"<#{log_id}>" if log_id else "Not set (uses the moderation log)", inline=True)
+        embed.add_field(name="Review logs", value=f"<#{log_id}>" if log_id else "Not set (uses the bot log)", inline=True)
         ready = all(values[k] for k in STAGE_SETTINGS.values())
         status = []
         for kind, key in FORUM_SETTINGS.items():
@@ -174,7 +174,7 @@ class FeedbackCog(commands.GroupCog, name="feedback", description="Suggestions a
         await respond(interaction, embed=embed)
 
     # ── /feedback reviewlogs ─────────────────────────────────────────
-    @app_commands.command(name="reviewlogs", description="Send every feedback log to this channel (omit to go back to the moderation log)")
+    @app_commands.command(name="reviewlogs", description="Send every feedback log to this channel (omit to go back to the bot log)")
     @app_commands.describe(channel="Channel for all feedback logs, like #review-logs")
     @app_commands.guild_only()
     @require_permission("config")
@@ -194,7 +194,7 @@ class FeedbackCog(commands.GroupCog, name="feedback", description="Suggestions a
         note = "" if posted else "\nI couldn't post a test message there - check the channel and my permissions."
         text = (
             f"All feedback logs now go to {channel.mention}." if channel
-            else "Feedback logs go to the moderation log again."
+            else "Feedback logs go to the bot log again."
         )
         await respond(interaction, embed=embeds.success_embed(text + note))
 

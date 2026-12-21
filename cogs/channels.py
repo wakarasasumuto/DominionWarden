@@ -34,7 +34,7 @@ class ChannelCog(commands.GroupCog, name="channel", description="Choose where th
             if not (perms.view_channel and perms.send_messages and perms.embed_links):
                 raise ModerationError(f"I need **View Channel**, **Send Messages** and **Embed Links** in {channel.mention}.")
         await self.bot.db.set_setting(guild.id, APPEAL_CHANNEL_KEY, channel.id if channel else None)
-        await self.bot.modlog.log_event(
+        await self.bot.modlog.log_bot(
             guild,
             actor=interaction.user,
             title="Appeals channel set" if channel else "Appeals turned off",
