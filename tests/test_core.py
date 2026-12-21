@@ -293,7 +293,7 @@ class CogLoadingTests(unittest.IsolatedAsyncioTestCase):
                         "channel appeals", "ticket panel", "ticket list", "ticket stats", "ticket forceclose",
                         "ticket log", "ticket category", "ticket support", "ticket report", "ticket partner", "staff",
                         "feedback setup", "feedback disable", "feedback view", "feedback info", "feedback list",
-                        "feedback queue", "feedback reopen", "feedback reviewlogs"}
+                        "feedback queue", "feedback reopen", "feedback reviewlogs", "help"}
             self.assertEqual(expected - names, set())
             # every command must be guild-only and guarded by a permission check
             for cmd in bot.tree.walk_commands():
@@ -1675,6 +1675,120 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await cog._ready(1))
         await self.bot.db.set_setting(1, "feedback.dev", None)
         self.assertFalse(await cog._ready(1))
+
+
+class HelpTests(unittest.IsolatedAsyncioTestCase):
+    """/help: every command is documented, and what it shows follows the member's roles."""
+
+    async def asyncSetUp(self):
+        from bot import EXTENSIONS, ModBot
+        self.tmp = tempfile.TemporaryDirectory()
+        self.bot = ModBot(make_settings(Path(self.tmp.name)))
+        await self.bot.db.connect()
+        for ext in EXTENSIONS:
+            await self.bot.load_extension(ext)
+        from discord.ext import tasks
+        for cog in self.bot.cogs.values():  # the background loops need a live connection
+            for name in dir(cog):
+                loop = getattr(cog, name, None)
+                if isinstance(loop, tasks.Loop):
+                    loop.cancel()
+        self.guild = SimpleNamespace(id=1, owner_id=5)
+
+    async def asyncTearDown(self):
+        await self.bot.close()
+        self.tmp.cleanup()
+
+    def _member(self, uid, role):
+        class M(discord.Member):  # type: ignore[misc]
+            id = property(lambda s: uid)
+            roles = property(lambda s: [SimpleNamespace(id=role)])
+            guild = property(lambda s: SimpleNamespace(id=1, owner_id=5))
+            def __init__(s): pass
+        return M()
+
+    def test_every_command_has_a_help_entry_and_known_keys(self):
+        from core import help as h
+        commands = {c.qualified_name for c in self.bot.tree.walk_commands() if isinstance(c, discord.app_commands.Command)}
+        documented = {t.name for t in h.TOPICS if not t.guide}
+        self.assertEqual(commands - documented, set(), "commands without a help entry")
+        self.assertEqual(documented - commands, set(), "help entries for commands that don't exist")
+        self.assertEqual(len(h.TOPICS), len(h.TOPIC_BY_NAME), "duplicate help names")
+        for t in h.TOPICS:
+            for key in t.keys + tuple(k for a in t.abilities for k in a.keys):
+                self.assertIn(key, PERMISSION_KEYS, t.name)
+
+    async def test_access_follows_the_rank(self):
+        from core import help as h
+        admin, senior, mod, trial, nobody = (self._member(i, r) for i, r in ((1, 20), (2, 25), (3, 30), (4, 40), (6, 99)))
+        held = {n: await h.held_keys(self.bot, m) for n, m in
+                (("admin", admin), ("senior", senior), ("mod", mod), ("trial", trial), ("nobody", nobody))}
+        topic = h.TOPIC_BY_NAME
+        for name, who, expected in (
+            ("ban", "admin", True), ("ban", "senior", False), ("softban", "senior", True), ("softban", "mod", False),
+            ("warn", "trial", True), ("kick", "trial", False), ("config grant", "admin", False),
+            ("feedback reopen", "senior", True), ("feedback reopen", "mod", False), ("feedback info", "mod", True),
+            ("help", "nobody", True), ("staff", "nobody", True), ("warn", "nobody", False), ("appeals", "nobody", True),
+        ):
+            self.assertEqual(h.topic_open(topic[name], held[who]), expected, (name, who))
+
+    async def test_abilities_match_the_appeal_rules(self):
+        from core import help as h
+        mod = await h.held_keys(self.bot, self._member(3, 30))
+        senior = await h.held_keys(self.bot, self._member(2, 25))
+        admin = await h.held_keys(self.bot, self._member(1, 20))
+        by_label = {a.label.split(" (")[0]: a for a in h.TOPIC_BY_NAME["appeals"].abilities}
+        deny, ban, mute = by_label["Deny any appeal"], by_label["Accept a ban appeal"], by_label["Accept a mute appeal"]
+        self.assertEqual([h.ability_open(a, mod) for a in (deny, ban, mute)], [True, False, True])
+        self.assertEqual([h.ability_open(a, senior) for a in (deny, ban, mute)], [True, False, True])
+        self.assertEqual([h.ability_open(a, admin) for a in (deny, ban, mute)], [True, True, True])
+
+    async def test_embeds_fit_discord_limits_for_every_topic_and_rank(self):
+        from core import help as h
+        tree = h.tree_commands(self.bot)
+        for uid, role in ((1, 10), (2, 20), (3, 25), (4, 30), (5, 40), (6, 99)):
+            member = self._member(uid, role)
+            held = await h.held_keys(self.bot, member)
+            for topic in h.TOPICS:
+                embed = await h.detail_embed(self.bot, self.guild, member, topic, tree.get(topic.name), held)
+                self.assertLessEqual(len(embed), 6000, topic.name)
+                self.assertTrue(all(len(f.value) <= 1024 for f in embed.fields), topic.name)
+            pages = await h.overview_pages(self.bot, self.guild, member, tree, held)
+            for page in pages:
+                self.assertLessEqual(len(page), 6000)
+                self.assertLessEqual(len(page.description or ""), 4096)
+
+    async def test_overview_only_lists_what_you_can_use_and_locks_the_rest(self):
+        from core import help as h
+        tree = h.tree_commands(self.bot)
+        member = self._member(6, 99)  # no staff rank
+        pages = await h.overview_pages(self.bot, self.guild, member, tree)
+        text = "\n".join(p.description or "" for p in pages if "Locked" not in (p.title or ""))
+        locked = "\n".join(p.description or "" for p in pages if "Locked" in (p.title or ""))
+        self.assertIn("`/staff`", text)
+        self.assertNotIn("`/ban`", text)
+        self.assertIn("`/ban`", locked)
+        self.assertIn("Administrator", locked)
+        head = await h.overview_pages(self.bot, self.guild, self._member(7, 10), tree)
+        self.assertFalse(any("Locked" in (p.title or "") for p in head if "`/ban`" in (p.description or "") and "needs" in p.description))
+
+    def test_unknown_names_suggest_close_matches(self):
+        from core import help as h
+        self.assertEqual(h.find_topic("/Config  Grant").name, "config grant")
+        with self.assertRaises(ModerationError) as ctx:
+            h.find_topic("bann")
+        self.assertIn("`ban`", ctx.exception.message)
+
+    def test_autocomplete_lists_usable_commands_first(self):
+        from core import help as h
+        names = h.autocomplete_names("", {"warn"})
+        self.assertLessEqual(len(names), 25)
+        labels = [label for label, _ in names]
+        locked = [i for i, label in enumerate(labels) if label.endswith("🔒")]
+        usable = [i for i, label in enumerate(labels) if not label.endswith("🔒")]
+        self.assertIn("warn", [v for _, v in names])
+        self.assertLess(max(usable), min(locked))
+        self.assertEqual([v for _, v in h.autocomplete_names("config g", set())], ["config grant"])
 
 
 class PublicReplyTests(unittest.IsolatedAsyncioTestCase):

@@ -51,6 +51,7 @@ EXTENSIONS: tuple[str, ...] = (
     "cogs.tickets",
     "cogs.feedback",
     "cogs.staff",
+    "cogs.help",
     # Future: "automod.<module>" extensions plug in here - see README "Extending".
 )
 

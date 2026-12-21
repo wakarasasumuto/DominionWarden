@@ -7,7 +7,7 @@ Production-oriented Discord moderation bot: Python 3.11+, discord.py 2.x, SQLite
 | Layer | Files | Responsibility |
 |---|---|---|
 | Commands | `cogs/*.py` | One cog per feature; thin: validate → act on Discord → persist → log → reply |
-| Permissions | `config.py`, `core/permissions.py`, `core/checks.py` | Tiers → permission keys, DB grants, `@require_permission("key")` |
+| Permissions | `config.py`, `core/permissions.py`, `core/checks.py`, `core/help.py` (`/help`) | Tiers → permission keys, DB grants, `@require_permission("key")` |
 | Cases | `core/cases.py` | Sequential per-guild case IDs, warnings, active mutes, audit trail (all transactional) |
 | Logging | `core/modlog.py` | Embeds to the log channel; never raises |
 | Scheduler | `core/scheduler.py` | Expires temporary mutes, renews permanent ones, catches up after downtime |
@@ -43,6 +43,8 @@ Default tiers (highest first; each tier can do everything the ones below it can)
 | Trial Moderator | `warn`, `/warnings`, `/modlogs`, `purge` |
 
 `/staff` posts the staff line-up (members grouped by their highest tier) for everyone to see; it has a 30-second cooldown per member.
+
+`/help` is open to everyone and private to the person who runs it. It reads the member's roles and shows only the commands they can use, then a **Locked for you** list with the ranks that unlock each one. `/help command:<name>` (with autocomplete) explains one command: how to use it, the rules that apply, what each of the member's roles allows inside it (for example which `/modlogs` buttons they get, or whether they can accept ban appeals) and who else can use it. Guides: `appeals`, `tickets`, `feedback`, `permissions`. Options and descriptions are read from the commands themselves; the permission keys and notes live in `core/help.py`. **When you add a command, add its entry to `TOPICS` there** - a test fails until you do.
 
 ## Setup
 
