@@ -51,8 +51,9 @@ class Paginator(OwnedView):
 
     async def start(self, interaction: discord.Interaction) -> None:
         """Send the first page (the interaction must already be deferred)."""
+        ephemeral = not interaction.extras.get("public_defer")
         if len(self.pages) == 1:
-            await interaction.followup.send(embed=self.pages[0], ephemeral=True)
+            await interaction.followup.send(embed=self.pages[0], ephemeral=ephemeral)
             return
         self.origin = interaction
-        await interaction.followup.send(embed=self.pages[0], view=self, ephemeral=True)
+        await interaction.followup.send(embed=self.pages[0], view=self, ephemeral=ephemeral)

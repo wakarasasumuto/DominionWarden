@@ -292,7 +292,7 @@ class CogLoadingTests(unittest.IsolatedAsyncioTestCase):
                         "config permissions", "config view", "logs messages", "logs members", "logs status", "logs server", "logs bot",
                         "channel appeals", "ticket panel", "ticket list", "ticket stats", "ticket forceclose",
                         "ticket log", "ticket category", "ticket discord", "ticket ingame", "ticket staffreport", "staff",
-                        "feedback setup", "feedback disable", "feedback view", "feedback info", "feedback list",
+                        "feedback setup", "feedback disable", "feedback queue", "feedback view", "feedback info", "feedback list",
                         "feedback queue", "feedback reopen", "feedback reviewlogs", "help"}
             self.assertEqual(expected - names, set())
             # every command must be guild-only and guarded by a permission check
@@ -1817,7 +1817,7 @@ class PublicReplyTests(unittest.IsolatedAsyncioTestCase):
         for name in ("ban", "staff", "config grant", "config revoke", "config punishmentlog", "channel appeals",
                      "feedback setup", "feedback disable", "ticket log", "ticket discord"):
             self.assertFalse(await self._ephemeral(name), name)
-        for name in ("config view", "config permissions", "feedback view", "feedback list", "feedback queue",
+        for name in ("config view", "config permissions", "feedback view", "feedback list",
                      "feedback info", "feedback reopen", "modlogs", "ticket list"):
             self.assertTrue(await self._ephemeral(name), name)
 

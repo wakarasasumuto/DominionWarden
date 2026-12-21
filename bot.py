@@ -32,6 +32,7 @@ log = logging.getLogger("modbot")
 
 # Commands whose confirmation is posted publicly in the channel (everything else is private).
 PUBLIC_COMMANDS = frozenset({"ban", "unban", "kick", "softban", "mute", "unmute", "warn", "purge", "slowmode", "staff"})
+PUBLIC_SUBCOMMANDS = frozenset({"feedback queue"})  # full command names that are also public
 MESSAGE_CACHE_SIZE = 10_000  # needed to show the old text of edited / deleted messages
 
 EXTENSIONS: tuple[str, ...] = (
@@ -83,6 +84,8 @@ class ModTree(app_commands.CommandTree):
         # Acknowledge immediately: Discord gives only 3 seconds for the first response.
         bot = cast("ModBot", interaction.client)
         public = bot.settings.public_replies and str(interaction.data.get("name", "")) in PUBLIC_COMMANDS  # type: ignore[union-attr]
+        if bot.settings.public_replies and getattr(interaction.command, "qualified_name", "") in PUBLIC_SUBCOMMANDS:
+            public = True
         interaction.extras["public_defer"] = public
         try:
             await interaction.response.defer(ephemeral=not public, thinking=True)
