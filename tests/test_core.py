@@ -1331,7 +1331,7 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.bot.feedback.get(sub.id)).status, "high_review")
         high = self.sent[self.HIGH][0]
         self.assertIn("looks solid", [f.value for f in high["embed"].fields if f.name == "Latest note"][0])
-        self.assertEqual([c.item.custom_id.split(":")[1] for c in high["view"].children], ["approve", "decline", "refresh"])
+        self.assertEqual([c.item.custom_id.split(":")[1] for c in high["view"].children], ["approve", "decline"])
         staff_card_edit = [e for e in self.edits if e[0] == self.STAFF][-1]
         self.assertIsNone(staff_card_edit[2]["view"])  # the staff card loses its buttons
 
@@ -1341,7 +1341,7 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
         got = await self.bot.feedback.get(sub.id)
         self.assertEqual((got.status, got.rating), ("queued", 4))
         dev = self.sent[self.DEV][0]
-        self.assertEqual([c.item.custom_id.split(":")[1] for c in dev["view"].children], ["start", "done", "defer", "wontdo", "refresh"])
+        self.assertEqual([c.item.custom_id.split(":")[1] for c in dev["view"].children], ["start", "done", "defer", "wontdo"])
         self.assertIn("4/5", [f.value for f in dev["embed"].fields if f.name == "Priority"][0])
         self.assertEqual(self._tag_names(self.thread_edits[-1]), ["Developer Queue", "Priority 4"])
         self.assertIn("approved", self.dms[-1]["embed"].title.lower())
@@ -1544,7 +1544,7 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(responded[-1][0], "msg")
         self.assertIn("own post", responded[-1][1]["embed"].description)
 
-    async def test_refresh_votes_on_every_card(self):
+    async def test_refresh_votes_on_the_staff_card(self):
         from core.feedback_ui import FeedbackButton, perform
         sub = await self._intake()
         await self.bot.feedback.vote(sub.id, 5, 1)
@@ -1575,16 +1575,14 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
         await perform(self.bot, self.guild, self.owner, sub.id, "forward")
         high_msg = (await self.bot.feedback.get(sub.id)).high_message_id
         await self.bot.feedback.vote(sub.id, 8, -1)
-        await FeedbackButton("refresh", sub.id).callback(press(high_msg))
+        await FeedbackButton("refresh", sub.id).callback(press(high_msg))  # an older high staff card that still has the button
         self.assertEqual(votes(shown[-1]), "👍 2  ·  👎 2")
-        self.assertEqual([c.item.custom_id.split(":")[1] for c in shown[-1]["view"].children], ["approve", "decline", "refresh"])
+        self.assertEqual([c.item.custom_id.split(":")[1] for c in shown[-1]["view"].children], ["approve", "decline"])
         await FeedbackButton("refresh", sub.id).callback(press(staff_msg))  # a stale staff card: closed, no buttons
         self.assertIsNone(shown[-1]["view"])
 
         await perform(self.bot, self.guild, self.owner, sub.id, "approve", rating=3)
-        dev_msg = (await self.bot.feedback.get(sub.id)).dev_message_id
-        await FeedbackButton("refresh", sub.id).callback(press(dev_msg))
-        self.assertEqual(len(shown[-1]["view"].children), 5)  # start, done, defer, won't do, refresh
+        self.assertEqual(len((await self.bot.feedback.get(sub.id)).dev_message_id and self.sent[self.DEV][0]["view"].children), 4)  # no refresh on the developer card
 
     async def test_buttons_survive_a_restart(self):
         from core.feedback_ui import FeedbackButton

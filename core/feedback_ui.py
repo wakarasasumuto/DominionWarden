@@ -275,13 +275,12 @@ def card_view(stage: str, sub: Submission) -> discord.ui.View:
         return _view(*(FeedbackButton(n, sub.id) for n in names), FeedbackButton("refresh", sub.id, row=1))
     if stage == "high":
         label = "Confirm" if sub.kind == "bug" else "Approve"
-        return _view(FeedbackButton("approve", sub.id, label=label), FeedbackButton("decline", sub.id), FeedbackButton("refresh", sub.id))
+        return _view(FeedbackButton("approve", sub.id, label=label), FeedbackButton("decline", sub.id))
     return _view(
         FeedbackButton("start", sub.id, disabled=sub.status == "in_progress"),
         FeedbackButton("done", sub.id),
         FeedbackButton("defer", sub.id, disabled=sub.status == "deferred"),
         FeedbackButton("wontdo", sub.id),
-        FeedbackButton("refresh", sub.id),
     )
 
 
@@ -324,7 +323,7 @@ class FeedbackButton(
                 return
 
             await authorize(bot, interaction.user, sub, self.action)
-            if self.action == "refresh":  # re-read the votes (they change after the card was posted)
+            if self.action == "refresh":  # staff card only; re-read the votes (older high staff cards may still carry the button)
                 stage = _stage_of(sub, getattr(interaction.message, "id", None))
                 active = sub.status in STAGE_STATUSES[stage]
                 up, down = await bot.feedback.votes(sub.id)
