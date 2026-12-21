@@ -291,7 +291,7 @@ class CogLoadingTests(unittest.IsolatedAsyncioTestCase):
                         "warnings", "modlogs", "case", "config logchannel", "config grant", "config revoke",
                         "config permissions", "config view", "logs messages", "logs members", "logs status",
                         "channel appeals", "ticket panel", "ticket list", "ticket stats", "ticket forceclose",
-                        "ticket log", "ticket category", "ticket support", "ticket report", "ticket partner", "staff",
+                        "ticket log", "ticket category", "ticket discord", "ticket ingame", "ticket staffreport", "staff",
                         "feedback setup", "feedback disable", "feedback view", "feedback info", "feedback list",
                         "feedback queue", "feedback reopen", "feedback reviewlogs", "help"}
             self.assertEqual(expected - names, set())
@@ -793,7 +793,7 @@ class TicketTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_answers_follow_the_form_order(self):
         t = await self.tickets.create(guild_id=1, user_id=2, type="report", answers={"what": "w", "player": "p"}, max_open=3)
-        self.assertEqual([label for label, _ in t.answer_pairs()], ["Player name or ID", "What happened?"])
+        self.assertEqual([label for label, _ in t.answer_pairs()], ["Ingame name or ID", "What do you need help with?"])
         self.assertEqual(t.code, "#0001")
 
     def test_form_labels_fit_discords_limits(self):
@@ -812,7 +812,7 @@ class TicketTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(m, item.item.custom_id)
             for key, value in groups.items():
                 self.assertEqual(m[key], value)
-        self.assertEqual([b.item.label for b in panel_view().children], ["Support", "Report a player", "Partnership"])
+        self.assertEqual([b.item.label for b in panel_view().children], ["Discord Support", "Ingame Support", "Report a staff"])
         view = ticket_view(7, claimed=True)
         self.assertEqual([(b.item.label, b.item.disabled) for b in view.children], [("Claimed", True), ("Close", False)])
         self.assertTrue(all(b.timeout is None for b in [view]) and view.timeout is None)
@@ -822,7 +822,7 @@ class TicketTests(unittest.IsolatedAsyncioTestCase):
         from utils import embeds
         t = Ticket(1, 1, 42, 2, "support", 9, "open", None, int(time.time()), answers={"subject": "Hi", "details": "Help"})
         e = embeds.ticket_embed(t, None)
-        self.assertEqual(e.title, "Support · Ticket #0042")
+        self.assertEqual(e.title, "Discord Support · Ticket #0042")
         self.assertEqual([f.name for f in e.fields], ["Opened by", "Status", "Subject", "How can we help?"])
         self.assertIn("Waiting", e.fields[1].value)
         self.assertIn("Claimed by <@9>", embeds.ticket_embed(t, None, claimed_by=9).fields[1].value)
@@ -902,7 +902,7 @@ class TicketTests(unittest.IsolatedAsyncioTestCase):
         member = Member(2)
         channel = await open_ticket(self.bot, guild, member, "support", {"subject": "Hi", "details": "Help"})
         kw = guild.created[0]
-        self.assertEqual(kw["name"], "support-0001")
+        self.assertEqual(kw["name"], "discord-support-0001")
         ov = kw["overwrites"]
         self.assertFalse(ov[guild.default_role].view_channel)  # hidden from everybody else
         self.assertTrue(ov[member].view_channel and ov[member].send_messages)
@@ -951,7 +951,7 @@ class TicketTests(unittest.IsolatedAsyncioTestCase):
         file = call.args[2] if len(call.args) > 2 else call.kwargs["files"][0]
         file = file[0] if isinstance(file, list) else file
         text = file.fp.read().decode()
-        self.assertIn("my problem", text); self.assertIn("a.png", text); self.assertIn("Transcript of Support ticket #0001", text)
+        self.assertIn("my problem", text); self.assertIn("a.png", text); self.assertIn("Transcript of Discord Support ticket #0001", text)
         uid, dm = self.dms[0]
         self.assertEqual(uid, 2); self.assertIn("file", dm); self.assertEqual(dm["embed"].author.name, "Sample")
         with self.assertRaises(ModerationError):  # second close attempt
@@ -1813,7 +1813,7 @@ class PublicReplyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_config_changes_are_public_but_lookups_stay_private(self):
         for name in ("ban", "staff", "config grant", "config revoke", "config logchannel", "channel appeals",
-                     "feedback setup", "feedback disable", "ticket log", "ticket support"):
+                     "feedback setup", "feedback disable", "ticket log", "ticket discord"):
             self.assertFalse(await self._ephemeral(name), name)
         for name in ("config view", "config permissions", "feedback view", "feedback list", "feedback queue",
                      "feedback info", "feedback reopen", "modlogs", "ticket list"):

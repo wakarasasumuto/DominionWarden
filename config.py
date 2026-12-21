@@ -37,7 +37,7 @@ PERMISSION_KEYS: tuple[str, ...] = (
     "modlogs.edit",  # edit a case reason / revoke / restore a warning
     "modlogs.delete",  # permanently delete a case
     "ticket",  # /ticket list | stats | forceclose, and handling any ticket
-    "ticket.config",  # /ticket panel | log | support | report | partner | category
+    "ticket.config",  # /ticket panel | log | discord | ingame | staffreport | category
     "appeals",  # deny appeals / accept mute appeals (accepting a ban appeal also needs "unban")
     "feedback",  # staff review of suggestions / bug reports (claim, forward, request details, duplicate, reject) + /feedback list|info
     "feedback.high",  # high staff review: approve / decline, set the priority or severity, /feedback reopen

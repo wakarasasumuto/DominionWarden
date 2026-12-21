@@ -2,7 +2,7 @@
 
 * The **panel** (``/ticket panel``) carries one button per ticket type.
 * A button opens a short form; submitting it creates a private channel
-  (``support-0042``) visible to the member, the staff role of that type and anyone with the
+  (``discord-support-0042``) visible to the member, the staff role of that type and anyone with the
   ``ticket`` permission.
 * Inside the channel: **Claim** (staff) and **Close** (staff or the ticket owner).
 * Closing saves a text transcript to the ticket log channel, DMs it to the member and deletes
@@ -87,6 +87,11 @@ async def _category_for(bot: "ModBot", guild: discord.Guild, kind: str) -> disco
     return None
 
 
+def channel_prefix(kind: str) -> str:
+    known = TICKET_TYPES.get(kind)
+    return (known.channel if known and known.channel else kind)
+
+
 # ── opening ──────────────────────────────────────────────────────────
 async def open_ticket(bot: "ModBot", guild: discord.Guild, member: discord.Member, kind: str, answers: dict[str, str]) -> discord.TextChannel:
     ensure_bot_permissions(guild, *CHANNEL_PERMISSIONS)
@@ -116,7 +121,7 @@ async def open_ticket(bot: "ModBot", guild: discord.Guild, member: discord.Membe
 
         try:
             channel = await guild.create_text_channel(
-                name=f"{kind}-{ticket.number:04d}",
+                name=f"{channel_prefix(kind)}-{ticket.number:04d}",
                 category=await _category_for(bot, guild, kind),
                 overwrites=overwrites,
                 topic=f"{ticket.label} ticket {ticket.code} · opened by {member} ({member.id})",

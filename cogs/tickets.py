@@ -36,7 +36,7 @@ STATUS_CHOICES = [
 ]
 
 
-class TicketCog(commands.GroupCog, name="ticket", description="Support tickets"):
+class TicketCog(commands.GroupCog, name="ticket", description="Tickets"):
     def __init__(self, bot: "ModBot") -> None:
         self.bot = bot
         super().__init__()
@@ -234,31 +234,31 @@ class TicketCog(commands.GroupCog, name="ticket", description="Support tickets")
         )
         await respond(interaction, embed=embed)
 
-    @app_commands.command(name="support", description="Configure support tickets: staff role and category")
-    @app_commands.describe(role="Role that handles support tickets", category="Category for support ticket channels", reset="Clear this type's role and category")
+    @app_commands.command(name="discord", description="Configure Discord Support tickets: staff role and category")
+    @app_commands.describe(role="Role that handles Discord Support tickets", category="Category for Discord Support ticket channels", reset="Clear this type's role and category")
     @app_commands.guild_only()
     @require_permission("ticket.config")
-    async def support(
+    async def discord_support(
         self, interaction: discord.Interaction, role: Optional[discord.Role] = None,
         category: Optional[discord.CategoryChannel] = None, reset: bool = False,
     ) -> None:
         await self._configure(interaction, "support", role, category, reset)
 
-    @app_commands.command(name="report", description="Configure player-report tickets: staff role and category")
-    @app_commands.describe(role="Role that handles reports", category="Category for report ticket channels", reset="Clear this type's role and category")
+    @app_commands.command(name="ingame", description="Configure Ingame Support tickets: staff role and category")
+    @app_commands.describe(role="Role that handles Ingame Support tickets", category="Category for Ingame Support ticket channels", reset="Clear this type's role and category")
     @app_commands.guild_only()
     @require_permission("ticket.config")
-    async def report(
+    async def ingame_support(
         self, interaction: discord.Interaction, role: Optional[discord.Role] = None,
         category: Optional[discord.CategoryChannel] = None, reset: bool = False,
     ) -> None:
         await self._configure(interaction, "report", role, category, reset)
 
-    @app_commands.command(name="partner", description="Configure partnership tickets: staff role and category")
-    @app_commands.describe(role="Role that handles partnerships", category="Category for partnership ticket channels", reset="Clear this type's role and category")
+    @app_commands.command(name="staffreport", description="Configure Report a Staff tickets: staff role and category")
+    @app_commands.describe(role="Role that handles staff reports", category="Category for staff report ticket channels", reset="Clear this type's role and category")
     @app_commands.guild_only()
     @require_permission("ticket.config")
-    async def partner(
+    async def staff_report(
         self, interaction: discord.Interaction, role: Optional[discord.Role] = None,
         category: Optional[discord.CategoryChannel] = None, reset: bool = False,
     ) -> None:

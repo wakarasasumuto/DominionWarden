@@ -50,6 +50,7 @@ class TicketType:
     button: str
     blurb: str
     questions: tuple[Question, ...]
+    channel: str = ""  # prefix of the ticket channel name, e.g. "discord-support" -> discord-support-0042 (default: the key)
 
 
 _SHORT, _LONG = discord.TextStyle.short, discord.TextStyle.paragraph
@@ -57,9 +58,10 @@ _SHORT, _LONG = discord.TextStyle.short, discord.TextStyle.paragraph
 TICKET_TYPES: dict[str, TicketType] = {
     "support": TicketType(
         key="support",
-        label="Support",
-        button="Support",
-        blurb="Questions, problems with the game or the server, anything you need help with.",
+        label="Discord Support",
+        button="Discord Support",
+        channel="discord-support",
+        blurb="Questions or problems with the Discord server: roles, channels, permissions, anything on Discord.",
         questions=(
             Question("subject", "Subject", _SHORT, max_length=100),
             Question("details", "How can we help?", _LONG, placeholder="Describe the problem in as much detail as you can."),
@@ -67,24 +69,26 @@ TICKET_TYPES: dict[str, TicketType] = {
     ),
     "report": TicketType(
         key="report",
-        label="Report",
-        button="Report a player",
-        blurb="Report cheating, abuse or rule-breaking. Proof helps a lot.",
+        label="Ingame Support",
+        button="Ingame Support",
+        channel="ingame-support",
+        blurb="Help with something in the game: problems with your account or progress, bugs, or a player breaking the rules. Proof helps a lot.",
         questions=(
-            Question("player", "Player name or ID", _SHORT, max_length=100),
-            Question("what", "What happened?", _LONG),
+            Question("player", "Ingame name or ID", _SHORT, max_length=100),
+            Question("what", "What do you need help with?", _LONG),
             Question("proof", "Links to proof (optional)", _LONG, required=False, max_length=500),
         ),
     ),
     "partner": TicketType(
         key="partner",
-        label="Partnership",
-        button="Partnership",
-        blurb="Propose a partnership or collaboration with your community.",
+        label="Report a Staff",
+        button="Report a staff",
+        channel="staff-report",
+        blurb="Report a staff member for abuse of power or misconduct. Proof helps a lot.",
         questions=(
-            Question("community", "Community name and invite link", _SHORT, max_length=200),
-            Question("size", "Member count", _SHORT, max_length=50),
-            Question("proposal", "What do you have in mind?", _LONG),
+            Question("staff", "Staff member's name or ID", _SHORT, max_length=100),
+            Question("what", "What happened?", _LONG),
+            Question("proof", "Links to proof (optional)", _LONG, required=False, max_length=500),
         ),
     ),
 }

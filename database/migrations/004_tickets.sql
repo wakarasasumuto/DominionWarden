@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS tickets (
     guild_id     INTEGER NOT NULL,
     number       INTEGER NOT NULL,                     -- #0001, #0002 ... per server
     user_id      INTEGER NOT NULL,
-    type         TEXT    NOT NULL,                     -- support | report | partner
+    type         TEXT    NOT NULL,                     -- support (Discord Support) | report (Ingame Support) | partner (Report a Staff)
     channel_id   INTEGER,
     status       TEXT    NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
     claimed_by   INTEGER,
