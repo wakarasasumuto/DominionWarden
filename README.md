@@ -45,6 +45,8 @@ Default tiers (highest first; each tier can do everything the ones below it can)
 
 `/staff` posts the staff line-up (members grouped by their highest tier) for everyone to see; it has a 30-second cooldown per member.
 
+**Live staff list:** `/channel staff #channel` (needs `config`) posts the same line-up once and then keeps editing that one message: when someone gains, loses or changes a tier role (join / leave / promotion / demotion), leaves the server, or a tier role is deleted, it is refreshed a few seconds later (several changes at once become one edit). A background check every 10 minutes repairs anything missed while the bot was offline, and the message is re-posted if someone deletes it. Run `/channel staff` without a channel to remove it. The bot needs **View Channel**, **Send Messages** and **Embed Links** there. Only one live list per server.
+
 `/help` is open to everyone and private to the person who runs it. It reads the member's roles and shows only the commands they can use, then a **Locked for you** list with the ranks that unlock each one. `/help command:<name>` (with autocomplete) explains one command: how to use it, the rules that apply, what each of the member's roles allows inside it (for example which `/modlogs` buttons they get, or whether they can accept ban appeals) and who else can use it. Guides: `appeals`, `tickets`, `feedback`, `permissions`. Options and descriptions are read from the commands themselves; the permission keys and notes live in `core/help.py`. **When you add a command, add its entry to `TOPICS` there** - a test fails until you do.
 
 ## Setup

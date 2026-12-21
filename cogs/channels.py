@@ -51,5 +51,39 @@ class ChannelCog(commands.GroupCog, name="channel", description="Choose where th
         await respond(interaction, embed=embeds.success_embed(text))
 
 
+    @app_commands.command(name="staff", description="Post a staff list that keeps itself up to date (omit to turn it off)")
+    @app_commands.describe(channel="Channel where the live staff list is posted")
+    @app_commands.guild_only()
+    @require_permission("config")
+    async def staff_board(self, interaction: discord.Interaction, channel: Optional[discord.TextChannel] = None) -> None:
+        guild = interaction.guild
+        assert guild is not None
+        staff_cog = self.bot.get_cog("StaffCog")
+        if staff_cog is None:
+            raise ModerationError("The staff module isn't loaded.")
+        if channel is not None:
+            perms = channel.permissions_for(guild.me)
+            if not (perms.view_channel and perms.send_messages and perms.embed_links):
+                raise ModerationError(f"I need **View Channel**, **Send Messages** and **Embed Links** in {channel.mention}.")
+        posted = await staff_cog.set_board_channel(guild, channel)  # type: ignore[attr-defined]
+        if channel is not None and not posted:
+            raise ModerationError(f"I couldn't post the staff list in {channel.mention}. Check my permissions there and try again.")
+        await self.bot.modlog.log_bot(
+            guild,
+            actor=interaction.user,
+            title="Live staff list set" if channel else "Live staff list turned off",
+            fields=[("Channel", channel.mention if channel else "Disabled", True)],
+        )
+        if channel:
+            text = (
+                f"The staff list is now posted in {channel.mention}.\n"
+                "It updates itself whenever someone joins or leaves the team or is promoted or demoted. "
+                "If you delete that message, I post it again."
+            )
+        else:
+            text = "The live staff list is off and its message was removed. `/staff` still works as before."
+        await respond(interaction, embed=embeds.success_embed(text))
+
+
 async def setup(bot: "ModBot") -> None:
     await bot.add_cog(ChannelCog(bot))

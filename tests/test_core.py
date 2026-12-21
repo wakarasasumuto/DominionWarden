@@ -290,7 +290,7 @@ class CogLoadingTests(unittest.IsolatedAsyncioTestCase):
             expected = {"ban", "kick", "unban", "mute", "unmute", "softban", "purge", "slowmode", "warn",
                         "warnings", "modlogs", "case", "config punishmentlog", "config grant", "config revoke",
                         "config permissions", "config view", "logs messages", "logs members", "logs status", "logs server", "logs bot",
-                        "channel appeals", "ticket panel", "ticket list", "ticket stats", "ticket forceclose",
+                        "channel appeals", "channel staff", "ticket panel", "ticket list", "ticket stats", "ticket forceclose",
                         "ticket log", "ticket category", "ticket discord", "ticket ingame", "ticket staffreport", "staff",
                         "feedback setup", "feedback disable", "feedback queue", "feedback view", "feedback info", "feedback list",
                         "feedback queue", "feedback reopen", "feedback reviewlogs", "help"}

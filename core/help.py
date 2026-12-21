@@ -188,6 +188,8 @@ TOPICS: tuple[Topic, ...] = (
     _t("logs bot", "config", ("config",), "Bot startup, commands used, errors and setup changes go here. " + _BLANK_OFF),
     _t("logs status", "config", ("config",), "Shows which log channels are set."),
     _t("channel appeals", "config", ("config",), "Appeals are posted here with Accept / Deny buttons. " + _BLANK_OFF + " That turns appeals off."),
+    _t("channel staff", "config", ("config",), "Posts the staff line-up once and keeps that one message up to date: it changes by itself when someone joins or leaves the team, is promoted or demoted, or leaves the server. " + _BLANK_OFF + " That removes it.",
+       "If the message is deleted (for example by `/purge`) the bot posts it again. `/staff` keeps working as a one-off list."),
 )
 
 TOPIC_BY_NAME: dict[str, Topic] = {t.name: t for t in TOPICS}
