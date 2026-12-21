@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Iterable, cast
@@ -179,7 +180,9 @@ def status_embed(sub: Submission, up: int, down: int) -> discord.Embed:
     return embed
 
 
-def card_embed(sub: Submission, up: int, down: int, *, dup: Submission | None = None, active: bool = True) -> discord.Embed:
+def card_embed(
+    sub: Submission, up: int, down: int, *, dup: Submission | None = None, active: bool = True, refreshed_at: int | None = None
+) -> discord.Embed:
     """The review card shown to staff, high staff and the developer."""
     embed = discord.Embed(
         title=embeds.truncate(f"{sub.code} · {sub.title}", 256),
@@ -200,6 +203,8 @@ def card_embed(sub: Submission, up: int, down: int, *, dup: Submission | None = 
         embed.add_field(name="Duplicate of", value=f"[{dup.code}]({dup.url()})", inline=True)
     if sub.note:
         embed.add_field(name="Latest note", value=embeds.truncate(sub.note, 1024), inline=False)
+    if refreshed_at:
+        embed.add_field(name="Last refreshed", value=f"{embeds.ts(refreshed_at, 'f')} ({embeds.ts(refreshed_at, 'R')})", inline=False)
     embed.add_field(name="Post", value=f"[Open the forum post]({sub.url()})", inline=False)
     embed.set_footer(text=f"{KIND_LABEL[sub.kind]} · submitted" + ("" if active else " · no longer active"))
     return embed
@@ -269,6 +274,10 @@ def vote_view(sub: Submission) -> discord.ui.View | None:
     return _view(FeedbackButton("up", sub.id), FeedbackButton("down", sub.id))
 
 
+def _refreshed_key(sub_id: int) -> str:
+    return f"feedback.refreshed.{sub_id}"  # when the staff card's votes were last refreshed
+
+
 def card_view(stage: str, sub: Submission) -> discord.ui.View:
     if stage == "staff":
         names = ["claim", "forward", "details", "duplicate", "reject"] + (["norepro"] if sub.kind == "bug" else [])
@@ -327,8 +336,12 @@ class FeedbackButton(
                 stage = _stage_of(sub, getattr(interaction.message, "id", None))
                 active = sub.status in STAGE_STATUSES[stage]
                 up, down = await bot.feedback.votes(sub.id)
+                refreshed_at = None
+                if stage == "staff":
+                    refreshed_at = int(time.time())
+                    await bot.db.set_setting(guild.id, _refreshed_key(sub.id), refreshed_at)
                 await interaction.response.edit_message(
-                    embed=card_embed(sub, up, down, dup=await _dup(bot, sub), active=active),
+                    embed=card_embed(sub, up, down, dup=await _dup(bot, sub), active=active, refreshed_at=refreshed_at),
                     view=card_view(stage, sub) if active else None,
                 )
                 return
@@ -671,7 +684,8 @@ async def sync_cards(bot: "ModBot", guild: discord.Guild, sub: Submission, *, au
         active = sub.status in STAGE_STATUSES[stage]
         if message_id is None and not active:
             continue
-        embed = card_embed(sub, up, down, dup=dup, active=active)
+        refreshed_at = await bot.db.get_setting(guild.id, _refreshed_key(sub.id)) if stage == "staff" else None
+        embed = card_embed(sub, up, down, dup=dup, active=active, refreshed_at=refreshed_at)
         view = card_view(stage, sub) if active else None
         try:
             if message_id is not None:
