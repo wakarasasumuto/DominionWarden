@@ -2,6 +2,7 @@
 
 Channels are chosen per server with ``/logs messages``, ``members``, ``server`` and ``bot``
 (run the command without a channel to switch that log off).
+``/logs ignore`` and ``unignore`` keep chosen channels out of the message log.
 """
 from __future__ import annotations
 
@@ -35,6 +36,8 @@ NEW_ACCOUNT_DAYS = 7
 COLOR_SERVER = 0xF1C40F
 # Already covered by the message logs.
 SKIPPED_AUDIT_PREFIXES = ("message_",)
+# guild_settings key prefix: one row per channel left out of the message log.
+IGNORE_PREFIX = "log.ignore."
 
 
 def _value(value: object) -> str:
@@ -108,6 +111,20 @@ class EventLogsCog(commands.GroupCog, name="logs", description="Choose where eve
     async def _wants(self, guild_id: int, kind: str) -> bool:
         return await self.bot.modlog.channel_id_for(guild_id, kind) is not None  # type: ignore[arg-type]
 
+    async def _ignored(self, guild: discord.Guild, channel_id: int) -> bool:
+        """True if this channel, or the channel a thread belongs to, is ignored."""
+        if await self.bot.db.get_setting(guild.id, f"{IGNORE_PREFIX}{channel_id}"):
+            return True
+        channel = guild.get_channel_or_thread(channel_id)
+        if channel is None:  # archived threads aren't cached
+            try:
+                channel = await guild.fetch_channel(channel_id)
+            except discord.HTTPException:
+                return False
+        if not isinstance(channel, discord.Thread):
+            return False
+        return bool(await self.bot.db.get_setting(guild.id, f"{IGNORE_PREFIX}{channel.parent_id}"))
+
     # ── configuration commands ───────────────────────────────────────
     async def _set(self, interaction: discord.Interaction, kind: str, label: str, channel: Optional[discord.TextChannel]) -> None:
         guild = interaction.guild
@@ -161,6 +178,31 @@ class EventLogsCog(commands.GroupCog, name="logs", description="Choose where eve
     async def botlog(self, interaction: discord.Interaction, channel: Optional[discord.TextChannel] = None) -> None:
         await self._set(interaction, "bot", "Bot", channel)
 
+    @app_commands.command(name="ignore", description="Stop logging message edits / deletes from a channel")
+    @app_commands.describe(channel="Channel to leave out of the message log (its threads too)")
+    @app_commands.guild_only()
+    @require_permission("config")
+    async def ignore(self, interaction: discord.Interaction, channel: discord.TextChannel | discord.VoiceChannel | discord.StageChannel | discord.ForumChannel) -> None:
+        await self._set_ignored(interaction, channel, True)
+
+    @app_commands.command(name="unignore", description="Log message edits / deletes from a channel again")
+    @app_commands.describe(channel="Channel to put back in the message log")
+    @app_commands.guild_only()
+    @require_permission("config")
+    async def unignore(self, interaction: discord.Interaction, channel: discord.TextChannel | discord.VoiceChannel | discord.StageChannel | discord.ForumChannel) -> None:
+        await self._set_ignored(interaction, channel, False)
+
+    async def _set_ignored(self, interaction: discord.Interaction, channel: discord.abc.GuildChannel, ignored: bool) -> None:
+        guild = interaction.guild
+        assert guild is not None
+        await self.bot.db.set_setting(guild.id, f"{IGNORE_PREFIX}{channel.id}", channel.id if ignored else None)
+        await self.bot.modlog.log_bot(
+            guild, title="Channel ignored in message log" if ignored else "Channel unignored in message log",
+            actor=interaction.user, fields=[("Channel", channel.mention, True)],
+        )
+        text = f"Message edits and deletes in {channel.mention} {'are no longer' if ignored else 'will be'} logged."
+        await respond(interaction, embed=embeds.success_embed(text))
+
     @app_commands.command(name="status", description="Show which log channels are configured")
     @app_commands.guild_only()
     @require_permission("config")
@@ -171,6 +213,12 @@ class EventLogsCog(commands.GroupCog, name="logs", description="Choose where eve
         for label, kind in (("Punishments", "moderation"), ("Messages", "messages"), ("Members", "members"), ("Server", "server"), ("Bot", "bot")):
             cid = await self.bot.modlog.channel_id_for(guild.id, kind)  # type: ignore[arg-type]
             embed.add_field(name=label, value=f"<#{cid}>" if cid else "Not set", inline=True)
+        rows = await self.bot.db.fetchall(
+            "SELECT value FROM guild_settings WHERE guild_id = ? AND key LIKE ?", (guild.id, f"{IGNORE_PREFIX}%")
+        )
+        if rows:
+            mentions = " ".join(f"<#{row['value']}>" for row in rows)
+            embed.add_field(name="Ignored in message log", value=embeds.truncate(mentions, 1024), inline=False)
         await respond(interaction, embed=embed)
 
     # ── message edits ────────────────────────────────────────────────
@@ -191,7 +239,7 @@ class EventLogsCog(commands.GroupCog, name="logs", description="Choose where eve
             guild = self.bot.get_guild(payload.guild_id)
             if guild is None or not await self._wants(guild.id, "messages"):
                 return
-            if payload.channel_id in await self._log_channel_ids(guild.id):
+            if payload.channel_id in await self._log_channel_ids(guild.id) or await self._ignored(guild, payload.channel_id):
                 return
             author_id = before.author.id if before else int(author_data.get("id", 0) or 0)
             author = before.author if before else (guild.get_member(author_id) if author_id else None)
@@ -223,7 +271,7 @@ class EventLogsCog(commands.GroupCog, name="logs", description="Choose where eve
             guild = self.bot.get_guild(payload.guild_id)
             if guild is None or not await self._wants(guild.id, "messages"):
                 return
-            if payload.channel_id in await self._log_channel_ids(guild.id):
+            if payload.channel_id in await self._log_channel_ids(guild.id) or await self._ignored(guild, payload.channel_id):
                 return
             fields: list[embeds.Field] = []
             if message is not None:
@@ -255,7 +303,7 @@ class EventLogsCog(commands.GroupCog, name="logs", description="Choose where eve
             guild = self.bot.get_guild(payload.guild_id)
             if guild is None or not await self._wants(guild.id, "messages"):
                 return
-            if payload.channel_id in await self._log_channel_ids(guild.id):
+            if payload.channel_id in await self._log_channel_ids(guild.id) or await self._ignored(guild, payload.channel_id):
                 return
             cached = [m for m in payload.cached_messages if not m.author.bot]
             embed = embeds.event_embed(
