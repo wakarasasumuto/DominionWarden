@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 NAME_PATTERN = re.compile(r"\b(newpeople|newppl|newpp)\b", re.IGNORECASE)
-REACTION = <a:newppl:1584552866813710367>
+REACTION = "<a:newppl:1584552866813710367>"
 
 
 def _is_owner(interaction: discord.Interaction) -> bool:
