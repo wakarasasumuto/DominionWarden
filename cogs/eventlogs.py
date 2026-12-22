@@ -89,6 +89,23 @@ def _target(entry: discord.AuditLogEntry) -> str:
     return f"{name} (`{ident}`)" if name else f"`{ident}`"
 
 
+async def _deleted_images(message: discord.Message, limit: int) -> list[discord.File]:
+    """Copy a deleted message's images into memory for re-upload; nothing is saved to disk or the database."""
+    files: list[discord.File] = []
+    total = 0
+    for a in message.attachments:
+        if not (a.content_type or "").startswith("image/") or total + a.size > limit:
+            continue
+        try:
+            data = await a.read(use_cached=True)  # the proxy copy can outlive the original
+        except discord.HTTPException:
+            log.warning("Could not download a deleted image from message %s", message.id)
+            continue
+        total += a.size
+        files.append(discord.File(io.BytesIO(data), filename=a.filename, spoiler=True))
+    return files
+
+
 def _text(value: str | None, limit: int = 1024) -> str:
     return embeds.truncate(value, limit) if value else "*(no text)*"
 
@@ -291,7 +308,10 @@ class EventLogsCog(commands.GroupCog, name="logs", description="Choose where eve
                 thumbnail=embeds.avatar_of(message.author) if message else None,
             )
             embed.set_footer(text=(f"User ID {message.author.id} · " if message else "") + f"Message ID {payload.message_id}")
-            await self.bot.modlog.send_kind(guild, "messages", embed)
+            images = await _deleted_images(message, guild.filesize_limit) if message else []
+            sent = await self.bot.modlog.send_kind(guild, "messages", embed, files=images or None)
+            if images and not sent:  # still record the deletion if the upload is refused
+                await self.bot.modlog.send_kind(guild, "messages", embed)
         except Exception:
             log.exception("Error while logging a message deletion")
 
