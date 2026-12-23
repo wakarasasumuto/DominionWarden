@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Optional
 
 import discord
@@ -11,8 +12,8 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 from config import (
-    FEEDBACK_HIGH_REMIND_SECONDS, FEEDBACK_NEEDS_INFO_EXPIRE_SECONDS, FEEDBACK_REMIND_INTERVAL_SECONDS,
-    FEEDBACK_STAFF_REMIND_SECONDS,
+    FEEDBACK_NEEDS_INFO_EXPIRE_SECONDS, FEEDBACK_REMIND_FROM_DAYS, FEEDBACK_REMIND_INTERVAL_SECONDS,
+    FEEDBACK_REMIND_PING_DAYS, FEEDBACK_REMIND_UNTIL_DAYS,
 )
 from core import feedback_ui
 from core.checks import ensure_channel_permissions, require_any_permission, require_permission
@@ -362,6 +363,25 @@ class FeedbackCog(commands.GroupCog, name="feedback", description="Suggestions a
         except Exception:
             log.exception("Could not process a reply in a feedback post")
 
+    @commands.Cog.listener()
+    async def on_raw_thread_delete(self, payload: discord.RawThreadDeleteEvent) -> None:
+        """A deleted forum post can't be reviewed any more, so close it instead of reminding about it."""
+        try:
+            sub = await self.bot.feedback.get_by_thread(payload.thread_id)
+            guild = self.bot.get_guild(payload.guild_id)
+            if sub is None or guild is None:
+                return
+            to = {"pending": "invalid", "needs_info": "invalid", "high_review": "declined"}.get(sub.status)
+            if to is None:
+                return  # already finished, or approved work that stays in the developer queue
+            sub = await self.bot.feedback.transition(
+                sub.id, to, actor_id=None, action="deleted", note="The forum post was deleted."
+            )
+            await feedback_ui.sync_cards(self.bot, guild, sub)
+            await feedback_ui.log_change(self.bot, guild, sub, None, "deleted", None)
+        except Exception:
+            log.exception("Could not close a deleted feedback post")
+
     # ── background work ──────────────────────────────────────────────
     @tasks.loop(minutes=10)
     async def housekeeping(self) -> None:
@@ -378,6 +398,26 @@ class FeedbackCog(commands.GroupCog, name="feedback", description="Suggestions a
     @housekeeping.before_loop
     async def _before_housekeeping(self) -> None:
         await self.bot.wait_until_ready()
+        # before the first expiry run: pick up answers that arrived while the bot was offline
+        try:
+            await self._catch_up_replies()
+        except Exception:
+            log.exception("Checking for missed feedback replies failed")
+
+    async def _catch_up_replies(self) -> None:
+        for guild in self.bot.guilds:
+            for sub in await self.bot.feedback.waiting(guild.id, "needs_info", int(time.time())):
+                try:
+                    thread = await feedback_ui._channel(guild, sub.thread_id)
+                    if not isinstance(thread, discord.Thread):
+                        continue
+                    since = datetime.fromtimestamp(sub.status_changed_at, timezone.utc)
+                    async for message in thread.history(after=since, limit=None):
+                        if message.author.id == sub.author_id:
+                            await feedback_ui.author_replied(self.bot, guild, sub.id)
+                            break
+                except Exception:
+                    log.exception("Could not check %s for a missed reply", sub.code)
 
     async def _expire_unanswered(self) -> None:
         cutoff = int(time.time()) - FEEDBACK_NEEDS_INFO_EXPIRE_SECONDS
@@ -389,34 +429,60 @@ class FeedbackCog(commands.GroupCog, name="feedback", description="Suggestions a
                 log.exception("Could not close %s", sub.code)
 
     async def _remind(self) -> None:
-        """One short message per channel and day listing posts that wait too long (pings the roles that can act)."""
+        """Every 5 days per channel: list posts that are 3 or more days old.
+
+        From 5 days the claimer of a post is pinged, or, if nobody claimed it, Senior Moderator (first review) /
+        Head Administrator (high staff review). Claims only exist at first review.
+        """
         now = int(time.time())
         rounds = (
-            (SETTING_STAFF, "pending", FEEDBACK_STAFF_REMIND_SECONDS, SETTING_REMIND_STAFF, "feedback", "waiting for a first review"),
-            (SETTING_HIGH, "high_review", FEEDBACK_HIGH_REMIND_SECONDS, SETTING_REMIND_HIGH, "feedback.high", "waiting for approval"),
+            (SETTING_STAFF, "pending", SETTING_REMIND_STAFF, "senior_moderator", "Pending reviews"),
+            (SETTING_HIGH, "high_review", SETTING_REMIND_HIGH, "head_admin", "Pending high staff reviews"),
         )
         for guild in self.bot.guilds:
-            for channel_key, status, after, remind_key, permission, text in rounds:
+            for channel_key, status, remind_key, tier, title in rounds:
                 channel_id = await self.bot.db.get_setting(guild.id, channel_key)
                 last = await self.bot.db.get_setting(guild.id, remind_key) or 0
                 if not channel_id or now - last < FEEDBACK_REMIND_INTERVAL_SECONDS:
                     continue
-                waiting = await self.bot.feedback.waiting(guild.id, status, now - after)
-                if not waiting:
+                waiting = await self.bot.feedback.waiting(guild.id, status, now - FEEDBACK_REMIND_FROM_DAYS * 86400)
+                aged = [(s, (now - s.status_changed_at) // 86400) for s in waiting]
+                # 3-7 days first, so a backlog of older posts can't push them out of the list
+                aged.sort(key=lambda item: item[1] > FEEDBACK_REMIND_UNTIL_DAYS)
+                if not aged:
                     continue
                 channel = await self.bot.modlog.resolve_channel(guild, channel_id)
                 if channel is None:
                     continue
-                roles = self.bot.permissions.tier_role_ids(permission) | await self.bot.permissions.granted_role_ids(guild.id, permission)
-                lines = [f"{self._line(s)} · since {embeds.ts(s.status_changed_at, 'R')}" for s in waiting[:10]]
-                if len(waiting) > 10:
-                    lines.append(f"… and {len(waiting) - 10} more")
-                embed = embeds.info_embed("\n".join(lines), title=f"⏰ {len(waiting)} post{'s' if len(waiting) != 1 else ''} {text}")
+
+                overdue = [s for s, days in aged if days >= FEEDBACK_REMIND_PING_DAYS]
+                users = sorted({s.claimed_by for s in overdue if s.claimed_by})
+                roles: list[int] = []
+                if any(not s.claimed_by for s in overdue):
+                    roles = sorted(self.bot.permissions.settings.tier_roles.get(tier, ()))
+                    if not roles:
+                        log.warning("Feedback reminder: no role is configured for the %s tier, so nobody is pinged for it", tier)
+
+                lines = []
+                for number, (s, days) in enumerate(aged[:20], start=1):
+                    card_channel, card_message = s.card("staff" if status == "pending" else "high")
+                    url = f"https://discord.com/channels/{guild.id}/{card_channel}/{card_message}" if card_message else s.url()
+                    claimer = f" · claimed by <@{s.claimed_by}>" if s.claimed_by else ""
+                    age = f"older than {FEEDBACK_REMIND_UNTIL_DAYS} days" if days > FEEDBACK_REMIND_UNTIL_DAYS else f"{days} days"
+                    lines.append(f"{number}. [{s.code}]({url}) - {age}{claimer}")
+                if len(aged) > 20:
+                    lines.append(f"… and {len(aged) - 20} more")
+
+                mentions = [f"<@&{r}>" for r in roles] + [f"<@{u}>" for u in users]
                 try:
                     await channel.send(
-                        content=" ".join(f"<@&{r}>" for r in sorted(roles)) or None,
-                        embed=embed,
-                        allowed_mentions=discord.AllowedMentions(roles=[discord.Object(id=r) for r in roles]),
+                        content=" ".join(mentions) or None,
+                        embed=embeds.info_embed("\n".join(lines), title=f"⏰ {title}"),
+                        allowed_mentions=discord.AllowedMentions(
+                            everyone=False,
+                            roles=[discord.Object(id=r) for r in roles],
+                            users=[discord.Object(id=u) for u in users[:100]],
+                        ),
                     )
                     await self.bot.db.set_setting(guild.id, remind_key, now)
                 except discord.HTTPException:

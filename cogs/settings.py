@@ -156,7 +156,7 @@ class ConfigCog(commands.GroupCog, name="config", description="Configure the mod
             name="My permissions",
             value="\n".join(
                 f"{p.replace('_', ' ').title()}: {'yes' if getattr(me.guild_permissions, p) else 'MISSING'}"
-                for p in ("ban_members", "kick_members", "moderate_members", "manage_messages", "manage_channels")
+                for p in ("ban_members", "kick_members", "moderate_members", "manage_messages", "manage_channels", "manage_roles")
             ),
             inline=False,
         )

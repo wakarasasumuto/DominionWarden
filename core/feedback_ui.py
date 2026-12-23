@@ -617,7 +617,7 @@ def _verb(action: str, sub: Submission) -> str:
 async def reopen(bot: "ModBot", guild: discord.Guild, actor: discord.abc.User, sub_id: int, note: str | None) -> Submission:
     """Send any post back to staff review (undo a wrong decision): unlocks the post and clears priority and claim."""
     sub = await bot.feedback.transition(
-        sub_id, "pending", actor_id=actor.id, action="reopen", note=note, rating=None, clear_claim=True
+        sub_id, "pending", actor_id=actor.id, action="reopen", note=note, rating=None, duplicate_of=None, clear_claim=True
     )
     await after_change(bot, guild, sub, actor=actor, action="reopen")
     return sub
@@ -808,7 +808,7 @@ async def log_feedback_event(
     return await bot.modlog.log_bot(guild, actor=actor, title=title, color=color, fields=fields)
 
 
-_LOG_VERBS = {"reply": "author replied", "expire": "closed (no reply)", "reopen": "reopened"}
+_LOG_VERBS = {"reply": "author replied", "expire": "closed (no reply)", "reopen": "reopened", "deleted": "closed (post deleted)"}
 
 
 async def log_change(

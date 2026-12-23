@@ -24,7 +24,7 @@ Notes: `core/modlog.py` is named so to avoid clashing with Python's `logging`. W
 
 ## Permission system
 
-Keys: `ban unban kick softban mute unmute purge slowmode warn warnings modlogs warnings.remove warnings.clear warnings.edit modlogs.edit modlogs.delete appeals ticket ticket.config config`.
+Keys: `ban unban kick softban mute unmute purge slowmode warn warnings modlogs warnings.remove warnings.clear warnings.edit modlogs.edit modlogs.delete appeals ticket ticket.config config reactionroles`.
 
 1. Put role IDs in `.env` (`ROLE_DEVELOPER`, `ROLE_HEAD_ADMIN`, `ROLE_ADMINISTRATOR`, `ROLE_SENIOR_MODERATOR`, `ROLE_MODERATOR`, `ROLE_TRIAL_MODERATOR`, comma-separated).
 2. Change what a tier may do in `TIER_PERMISSIONS` in `config.py`.
@@ -38,7 +38,7 @@ Default tiers (highest first; each tier can do everything the ones below it can)
 |---|---|
 | Developer | everything; only a Developer can moderate a Developer |
 | Head Administrator | everything, incl. `/config`, `modlogs.delete`, ticket setup |
-| Administrator | `ban`, `unban` |
+| Administrator | `ban`, `unban`, `reactionroles` |
 | Senior Moderator | `softban`, clear all warnings, edit case reasons |
 | Moderator | `kick`, `mute`/`unmute`, `purge`, `slowmode`, remove/edit warnings, appeals, `/ticket` staff commands |
 | Trial Moderator | `warn`, `/warnings`, `/modlogs`, `purge` |
@@ -171,6 +171,14 @@ Setup (each command needs `ticket.config`, by default Head Administrators):
 How it works: a button opens a short form (different questions per type); submitting creates a private channel such as `discord-support-0042` (`ingame-support-…`, `staff-report-…`) that only the member, that type's staff role and anyone with the `ticket` permission can see. Inside it, **Claim** (staff) marks who is handling it and **Close** (staff or the ticket owner, with an optional reason) saves a text transcript to the ticket log, DMs it to the member and deletes the channel after a few seconds. A member can have 3 open tickets at once (`TICKET_MAX_OPEN` in `config.py`).
 
 Staff commands (`ticket` permission: administrators and moderators by default): `/ticket list [status] [user]`, `/ticket stats` (open / closed, last 7 days, average time to close, tickets per type, most active claimers) and `/ticket forceclose [reason] [number]` (inside a ticket, or by number). The buttons keep working after restarts. A ticket channel that is deleted by hand is closed automatically so it doesn't count against the member's limit. The bot needs **Manage Channels** and **Attach Files** (see the invite URL); it does not need Manage Roles.
+
+## Reaction roles
+
+Give the bot **Manage Roles** and put its role above every role it should hand out.
+
+`/reaction-role create [channel]` opens a private builder with a live preview. Add roles from the menu, then use **Edit text** (title, body, colour, image, footer), **Edit button** (text, emoji, colour), **Change mode** (toggle / single choice / get only) and **Add embed** (up to 3, each posted as its own message). Press **Post**. Also: `/reaction-role edit`, `delete`, `list`. Buttons keep working after a restart.
+
+Staff roles (ranks and `/config grant` roles) and roles with moderation permissions are always refused. Needs the `reactionroles` permission (Administrator and up by default).
 
 ## Event logs
 

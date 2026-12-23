@@ -1688,19 +1688,20 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
         from bot import ModBot
         from cogs.feedback import FeedbackCog
         sub = await self._intake()
-        await self.bot.permissions.grant(1, "feedback", 30)
+        self.bot.permissions.settings.tier_roles["senior_moderator"] = (30,)
         cog = FeedbackCog(self.bot)
         with patch.object(ModBot, "guilds", new_callable=PropertyMock, return_value=[self.guild]):
             await cog._remind()
             self.assertNotIn("content", [k for kw in self.sent[self.STAFF][1:] for k in kw])  # nothing: it isn't overdue yet
             self.assertEqual(len(self.sent[self.STAFF]), 1)
-            await self.bot.db.execute("UPDATE feedback SET status_changed_at = ? WHERE id = ?", (int(time.time()) - 30 * 3600, sub.id))
+            await self.bot.db.execute("UPDATE feedback SET status_changed_at = ? WHERE id = ?", (int(time.time()) - 5 * 86400 - 60, sub.id))
             await cog._remind()
             await cog._remind()  # the same day: no second reminder
         self.assertEqual(len(self.sent[self.STAFF]), 2)
         reminder = self.sent[self.STAFF][1]
         self.assertIn("<@&30>", reminder["content"])
         self.assertIn("S-0001", reminder["embed"].description)
+        self.assertIn("- 5 days", reminder["embed"].description)
         self.assertEqual(len(self.sent.get(self.HIGH, [])), 0)
 
     async def test_setup_and_reopen_work_on_an_already_acknowledged_interaction(self):

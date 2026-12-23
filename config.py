@@ -43,6 +43,7 @@ PERMISSION_KEYS: tuple[str, ...] = (
     "feedback.high",  # high staff review: approve / decline, set the priority or severity, /feedback reopen
     "feedback.dev",  # developer queue: start / finish / defer / drop an approved item
     "config",  # /config ... (log channel, role grants) and /channel ...
+    "reactionroles",  # /reaction-role create | edit | delete | list
 )
 
 # ── Staff tiers ──────────────────────────────────────────────────────
@@ -88,7 +89,7 @@ TIER_PERMISSIONS: dict[str, frozenset[str]] = {
             "ban", "unban", "kick", "softban", "mute", "unmute", "purge", "slowmode",
             "warn", "warnings", "modlogs",
             "warnings.remove", "warnings.clear", "warnings.edit", "modlogs.edit", "appeals", "ticket",
-            "feedback", "feedback.high",
+            "feedback", "feedback.high", "reactionroles",
         }
     ),
     # "feedback.high" (High Staff) is Senior Moderator and up. "feedback.dev" (developer buttons) belongs

@@ -59,6 +59,7 @@ CATEGORIES: tuple[tuple[str, str, str], ...] = (
     ("appeals", "Appeals", "⚖️"),
     ("tickets", "Tickets", "🎫"),
     ("feedback", "Suggestions and bug reports", "💡"),
+    ("roles", "Reaction roles", "🎭"),
     ("config", "Setup and configuration", "⚙️"),
 )
 
@@ -174,6 +175,12 @@ TOPICS: tuple[Topic, ...] = (
     _t("feedback reviewlogs", "feedback", ("config",), "Sends every feedback log (decisions, setup changes) to this channel instead of the bot log. Run it without a channel to go back."),
     _t("feedback disable", "feedback", ("config",), "Stops new posts from being picked up. Posts already in the system keep their buttons."),
     _t("feedback view", "feedback", ("config",), "Shows the channels, what is still missing and which roles can do what."),
+    # ── reaction roles ────────────────────────────────────────────────
+    _t("reaction-role create", "roles", ("reactionroles",), "Opens a private builder: up to 3 embeds at a time, each posted as its own message with up to 25 role buttons.",
+       "Staff roles, roles with moderation permissions and roles above yours or the bot's can't be used.", "The bot needs **Manage Roles**."),
+    _t("reaction-role edit", "roles", ("reactionroles",), "Changes a posted panel in place; members don't lose roles."),
+    _t("reaction-role delete", "roles", ("reactionroles",), "Removes the message. Members keep the roles they already have."),
+    _t("reaction-role list", "roles", ("reactionroles",), "Links to every panel in this server."),
     # ── config ────────────────────────────────────────────────────────
     _t("config punishmentlog", "config", ("config",), "The punishment log: bans, mutes, warnings, appeals and case changes. Run it without a channel to go back to the default from `.env`.",
        "The bot needs View Channel, Send Messages and Embed Links there."),
