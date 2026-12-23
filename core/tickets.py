@@ -223,8 +223,8 @@ class TicketService:
     async def claim(self, ticket_id: int, user_id: int) -> bool:
         """True if this call claimed the ticket (False if it was already claimed or closed)."""
         changed = await self.db.execute(
-            "UPDATE tickets SET claimed_by = ? WHERE id = ? AND status = 'open' AND claimed_by IS NULL",
-            (user_id, ticket_id),
+            "UPDATE tickets SET claimed_by = ?, claimed_at = ? WHERE id = ? AND status = 'open' AND claimed_by IS NULL",
+            (user_id, int(time.time()), ticket_id),
         )
         return changed > 0
 

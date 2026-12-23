@@ -149,6 +149,8 @@ TOPICS: tuple[Topic, ...] = (
            Ability("Edit a case reason, revoke or restore a warning", ("modlogs.edit",)),
            Ability("Permanently delete a case (and its evidence)", ("modlogs.delete",)),
        )),
+    _t("userinfo", "history", ("modlogs",), "Account dates, roles, staff rank, timeout and case history. Only you see the reply."),
+    _t("modstats", "history", ("modlogs",), "Leave `user` empty for the leaderboard. Counts cases, case edits, appeals, tickets and feedback."),
     # ── channel tools ─────────────────────────────────────────────────
     _t("purge", "channel", ("purge",), "Deletes 1-500 recent messages in the current channel. Add `user` to only remove theirs.",
        "Discord can't bulk-delete messages older than 14 days."),

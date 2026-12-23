@@ -52,6 +52,7 @@ EXTENSIONS: tuple[str, ...] = (
     "cogs.tickets",
     "cogs.feedback",
     "cogs.staff",
+    "cogs.info",
     "cogs.reaction_roles",
     "cogs.help",
     "cogs.chat",
