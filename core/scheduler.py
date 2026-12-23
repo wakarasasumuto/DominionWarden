@@ -5,7 +5,7 @@ expired while the bot was offline) the scheduler:
 
 * ends mutes whose ``expires_at`` has passed (removes the timeout, closes the case
   and records an automatic *unmute* case), and
-* renews permanent mutes - Discord caps a timeout at 28 days, so a permanent mute
+* renews permanent mutes (checked hourly) - Discord caps a timeout at 28 days, so a permanent mute
   is stored as a rolling 27-day timeout that is topped up when < 3 days remain.
 """
 from __future__ import annotations
@@ -28,11 +28,13 @@ log = logging.getLogger(__name__)
 
 PERMANENT_CHUNK = timedelta(days=27)
 RENEW_THRESHOLD = timedelta(days=3)
+RENEW_CHECK_SECONDS = 3600
 
 
 class MuteScheduler:
     def __init__(self, bot: "ModBot") -> None:
         self.bot = bot
+        self._next_renew_check = 0.0
 
     def start(self) -> None:
         if not self.tick.is_running():
@@ -51,11 +53,13 @@ class MuteScheduler:
                     await self._expire(mute)
                 except Exception:
                     log.exception("Failed to expire mute %s/%s", mute.guild_id, mute.user_id)
-            for mute in await self.bot.cases.permanent_mutes():
-                try:
-                    await self._renew(mute)
-                except Exception:
-                    log.exception("Failed to renew mute %s/%s", mute.guild_id, mute.user_id)
+            if time.monotonic() >= self._next_renew_check:
+                for mute in await self.bot.cases.permanent_mutes():
+                    try:
+                        await self._renew(mute)
+                    except Exception:
+                        log.exception("Failed to renew mute %s/%s", mute.guild_id, mute.user_id)
+                self._next_renew_check = time.monotonic() + RENEW_CHECK_SECONDS
         except Exception:
             log.exception("Mute scheduler iteration failed")
 

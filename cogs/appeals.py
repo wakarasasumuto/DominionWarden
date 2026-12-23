@@ -1,5 +1,5 @@
 """Registers the appeal buttons so they keep working after a restart (the logic is in core/appeal_ui.py),
-and denies appeals nobody answered in time (every minute, and once on start-up)."""
+and denies appeals nobody answered in time (every 5 minutes, and once on start-up)."""
 from __future__ import annotations
 
 import logging
@@ -27,7 +27,7 @@ class AppealsCog(commands.Cog):
         self.expire_overdue.cancel()
         self.bot.remove_dynamic_items(AppealStartButton, AppealReviewButton)
 
-    @tasks.loop(minutes=1)
+    @tasks.loop(minutes=5)
     async def expire_overdue(self) -> None:
         # Never let one bad iteration kill the loop.
         try:

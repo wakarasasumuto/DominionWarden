@@ -181,12 +181,21 @@ class ReactionRoleStore:
     def __init__(self, db: "Database") -> None:
         self.db = db
 
+    async def _panel_ids(self) -> set[int]:
+        """IDs of all panel messages, read once and kept on the Database so every store shares them."""
+        ids = getattr(self.db, "_panel_ids", None)
+        if ids is None:
+            rows = await self.db.fetchall("SELECT message_id FROM reaction_panels")
+            ids = self.db._panel_ids = {int(r["message_id"]) for r in rows}
+        return ids
+
     async def save(self, message_id: int, guild_id: int, channel_id: int, panel: Panel, user_id: int) -> None:
         await self.db.execute(
             "INSERT INTO reaction_panels (message_id, guild_id, channel_id, data, created_by, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(message_id) DO UPDATE SET data = excluded.data",
             (message_id, guild_id, channel_id, panel.to_json(), user_id, int(time.time())),
         )
+        (await self._panel_ids()).add(message_id)
 
     async def get(self, guild_id: int, message_id: int) -> StoredPanel | None:
         row = await self.db.fetchone(
@@ -201,7 +210,12 @@ class ReactionRoleStore:
         return [_stored(r) for r in rows]
 
     async def delete(self, message_id: int) -> None:
+        # Runs for every deleted message, so only write when it really was a panel.
+        ids = await self._panel_ids()
+        if message_id not in ids:
+            return
         await self.db.execute("DELETE FROM reaction_panels WHERE message_id = ?", (message_id,))
+        ids.discard(message_id)
 
     async def delete_channel(self, channel_id: int) -> None:
         await self.db.execute("DELETE FROM reaction_panels WHERE channel_id = ?", (channel_id,))
