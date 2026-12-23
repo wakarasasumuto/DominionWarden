@@ -155,7 +155,7 @@ Flow:
 * **Developer card**: Start, Done, Defer, Won't Do. `/feedback queue` lists the queue, highest priority first.
 * Finished posts (rejected, duplicate, declined, done, won't do) are locked and archived; `/feedback reopen` sends any post back to staff review.
 * The author gets a DM (or a ping in the post if DMs are closed) on every real status change. Staff can't review their own posts; only the claimer (or high staff) can act on a claimed post. Votes: suggestions get up / down, bugs get "me too"; authors can't vote on their own post.
-* Reminders: once a day the staff channel is told about posts pending longer than 24 h and the high staff channel about posts waiting longer than 48 h (the roles that can act are pinged). Timings are the `FEEDBACK_*` constants in `config.py`.
+* Reminders: every 5 days each review channel gets a list of posts 3 or more days in review. From 5 days it pings the claimer, or if unclaimed Senior Moderator (staff) / Head Administrator (high staff). Only the tier roles from `.env` are used. Posts past 7 days are listed last as "older than 7 days" and still ping. Timings are the `FEEDBACK_REMIND_*` constants in `config.py`.
 
 Other commands: `/feedback info`, `/feedback list`, `/feedback disable`. A forum holds 20 tags; the bot needs 16 (suggestions) or 17 (bugs).
 

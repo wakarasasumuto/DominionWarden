@@ -104,9 +104,11 @@ APPEAL_AUTO_DENY_SECONDS = 12 * 60 * 60
 
 # Feedback (suggestions / bug reports)
 FEEDBACK_NEEDS_INFO_EXPIRE_SECONDS = 7 * 24 * 60 * 60  # a post still waiting for the author after this long is closed
-FEEDBACK_STAFF_REMIND_SECONDS = 24 * 60 * 60  # "pending review" for longer than this is mentioned in the staff reminder
-FEEDBACK_HIGH_REMIND_SECONDS = 48 * 60 * 60  # "high staff review" for longer than this is mentioned in the high staff reminder
-FEEDBACK_REMIND_INTERVAL_SECONDS = 24 * 60 * 60  # at most one reminder per channel in this time
+# Review reminders (staff and high staff). Age = whole days in the current review status.
+FEEDBACK_REMIND_FROM_DAYS = 3  # posts this old are listed in the reminder ...
+FEEDBACK_REMIND_PING_DAYS = 5  # ... from this age the claimer is pinged, or the role if nobody claimed ...
+FEEDBACK_REMIND_UNTIL_DAYS = 7  # ... and posts older than this are shown as "older than 7 days"
+FEEDBACK_REMIND_INTERVAL_SECONDS = 5 * 24 * 60 * 60  # at most one reminder per channel in this time
 
 # Tickets
 TICKET_MAX_OPEN = 3  # open tickets one member may have at the same time
