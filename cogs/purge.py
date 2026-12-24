@@ -54,7 +54,7 @@ class PurgeCog(commands.Cog):
         cutoff = discord.utils.utcnow() - timedelta(days=14) + timedelta(minutes=5)
         collected: list[discord.Message] = []
         async with api_action(self.bot, interaction, "purge", user.id if user else None):
-            async for message in channel.history(limit=SCAN_LIMIT):
+            async for message in channel.history(limit=SCAN_LIMIT, before=interaction.created_at):
                 if message.created_at < cutoff:
                     break
                 if message.pinned:

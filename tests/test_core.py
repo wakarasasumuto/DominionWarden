@@ -863,7 +863,7 @@ class TicketTests(unittest.IsolatedAsyncioTestCase):
                 s.id, s.name, s._messages, s.sent, s.deleted = cid, name, list(messages), [], False
             async def send(s, **kw): s.sent.append(kw); return Msg()
             async def delete(s, reason=None): s.deleted = True
-            async def history(s, limit=None, oldest_first=False):
+            async def history(s, limit=None, oldest_first=False, before=None):
                 for m in s._messages:
                     yield m
 
