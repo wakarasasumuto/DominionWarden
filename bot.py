@@ -33,6 +33,7 @@ log = logging.getLogger("modbot")
 # Commands whose confirmation is posted publicly in the channel (everything else is private).
 PUBLIC_COMMANDS = frozenset({"ban", "unban", "kick", "softban", "mute", "unmute", "warn", "purge", "slowmode", "staff"})
 PUBLIC_SUBCOMMANDS = frozenset({"feedback queue"})  # full command names that are also public
+DM_COMMANDS = frozenset({"backup"})  # work in the bot's DMs instead of in a server
 MESSAGE_CACHE_SIZE = 10_000  # needed to show the old text of edited / deleted messages
 
 EXTENSIONS: tuple[str, ...] = (
@@ -56,6 +57,7 @@ EXTENSIONS: tuple[str, ...] = (
     "cogs.reaction_roles",
     "cogs.help",
     "cogs.chat",
+    "cogs.backup",
     # Future: "automod.<module>" extensions plug in here - see README "Extending".
 )
 
@@ -81,7 +83,7 @@ class ModTree(app_commands.CommandTree):
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.type is not discord.InteractionType.application_command:
             return True  # autocomplete etc. cannot be deferred
-        if interaction.guild is None:
+        if interaction.guild is None and str(interaction.data.get("name", "")) not in DM_COMMANDS:  # type: ignore[union-attr]
             await respond(interaction, embed=embeds.error_embed("Moderation commands only work inside a server."))
             return False
         # Acknowledge immediately: Discord gives only 3 seconds for the first response.
@@ -89,6 +91,8 @@ class ModTree(app_commands.CommandTree):
         public = bot.settings.public_replies and str(interaction.data.get("name", "")) in PUBLIC_COMMANDS  # type: ignore[union-attr]
         if bot.settings.public_replies and getattr(interaction.command, "qualified_name", "") in PUBLIC_SUBCOMMANDS:
             public = True
+        if interaction.guild is None:
+            public = True  # keep the reply (and the backup file) in the DM history
         interaction.extras["public_defer"] = public
         try:
             await interaction.response.defer(ephemeral=not public, thinking=True)
@@ -196,10 +200,14 @@ class ModBot(commands.Bot):
 
     async def _sync_commands(self) -> None:
         if self.settings.dev_guild_ids:
+            # DM commands only work when registered globally, so they are kept out of the server copies.
+            dm_commands = [c for c in map(self.tree.get_command, DM_COMMANDS) if c is not None]
             for guild_id in self.settings.dev_guild_ids:
                 guild = discord.Object(id=guild_id)
                 try:
                     self.tree.copy_global_to(guild=guild)
+                    for command in dm_commands:
+                        self.tree.remove_command(command.name, guild=guild)
                     synced = await self.tree.sync(guild=guild)
                     log.info("Synced %d commands to guild %s", len(synced), guild_id)
                 except discord.Forbidden:
@@ -210,6 +218,8 @@ class ModBot(commands.Bot):
             # next to the per-server ones. Remove them so every command appears only once.
             try:
                 self.tree.clear_commands(guild=None)
+                for command in dm_commands:
+                    self.tree.add_command(command)
                 await self.tree.sync()
                 log.info("Removed leftover global commands (the per-server ones stay)")
             except discord.HTTPException:
