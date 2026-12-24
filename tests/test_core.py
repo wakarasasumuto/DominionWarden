@@ -1331,7 +1331,7 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
         self.pin.assert_awaited_once()  # the vote message is pinned
         card = self.sent[self.STAFF][0]
         self.assertIn("Please add more ranks", card["embed"].description)
-        self.assertEqual([c.item.custom_id.split(":")[1] for c in card["view"].children], ["claim", "forward", "details", "duplicate", "reject", "refresh"])
+        self.assertEqual([c.item.custom_id.split(":")[1] for c in card["view"].children], ["claim", "forward", "details", "duplicate", "reject"])
         stored = await self.bot.feedback.get(sub.id)
         self.assertIsNotNone(stored.status_message_id)
         self.assertEqual(stored.staff_channel_id, self.STAFF)
@@ -1656,7 +1656,7 @@ class FeedbackFlowTests(unittest.IsolatedAsyncioTestCase):
         staff_msg = (await self.bot.feedback.get(sub.id)).staff_message_id
         await FeedbackButton("refresh", sub.id).callback(press(staff_msg))
         self.assertEqual(votes(shown[-1]), "👍 2  ·  👎 1")
-        self.assertEqual(len(shown[-1]["view"].children), 6)  # still the staff buttons, refresh included
+        self.assertEqual(len(shown[-1]["view"].children), 5)  # the staff buttons; no refresh button any more
         await FeedbackButton("refresh", sub.id).callback(press(staff_msg, user=self._member(41, 40)))  # trial moderator
         self.assertIn("error", shown[-1])
 

@@ -341,10 +341,37 @@ def _refreshed_key(sub_id: int) -> str:
     return f"feedback.refreshed.{sub_id}"  # when the staff card's votes were last refreshed
 
 
+VOTE_REFRESH_DELAY = 1  # seconds; votes landing together share one card edit
+_vote_refreshes: dict[int, asyncio.Task[None]] = {}
+
+
+def schedule_vote_refresh(bot: "ModBot", guild: discord.Guild, sub_id: int) -> None:
+    """Update the review cards shortly after a vote, unless an update is already waiting."""
+    if sub_id in _vote_refreshes:
+        return
+
+    async def run() -> None:
+        try:
+            await asyncio.sleep(VOTE_REFRESH_DELAY)
+            _vote_refreshes.pop(sub_id, None)  # votes from now on schedule another update
+            sub = await bot.feedback.get(sub_id)
+            if sub is None or sub.is_final:
+                return
+            await bot.db.set_setting(guild.id, _refreshed_key(sub_id), int(time.time()))
+            await sync_cards(bot, guild, sub)
+        except Exception:
+            log.exception("Could not refresh the votes of submission %s", sub_id)
+        finally:
+            if _vote_refreshes.get(sub_id) is asyncio.current_task():
+                del _vote_refreshes[sub_id]
+
+    _vote_refreshes[sub_id] = asyncio.create_task(run())
+
+
 def card_view(stage: str, sub: Submission) -> discord.ui.View:
     if stage == "staff":
         names = ["claim", "forward", "details", "duplicate", "reject"] + (["norepro"] if sub.kind == "bug" else [])
-        return _view(*(FeedbackButton(n, sub.id) for n in names), FeedbackButton("refresh", sub.id, row=1))
+        return _view(*(FeedbackButton(n, sub.id) for n in names))
     if stage == "high":
         label = "Confirm" if sub.kind == "bug" else "Approve"
         return _view(FeedbackButton("approve", sub.id, label=label), FeedbackButton("decline", sub.id))
@@ -392,6 +419,7 @@ class FeedbackButton(
                     raise ModerationError("You can't vote on your own post.")
                 up, down = await bot.feedback.vote(sub.id, interaction.user.id, _VOTES[self.action])
                 await interaction.response.edit_message(embed=status_embed(sub, up, down), view=vote_view(sub))
+                schedule_vote_refresh(bot, guild, sub.id)
                 return
 
             await authorize(bot, interaction.user, sub, self.action)
