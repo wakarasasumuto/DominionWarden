@@ -863,6 +863,8 @@ class TicketTests(unittest.IsolatedAsyncioTestCase):
                 s.id, s.name, s._messages, s.sent, s.deleted = cid, name, list(messages), [], False
             async def send(s, **kw): s.sent.append(kw); return Msg()
             async def delete(s, reason=None): s.deleted = True
+            overwrites = {}
+            async def edit(s, **kw): s.locked = kw
             async def history(s, limit=None, oldest_first=False, before=None):
                 for m in s._messages:
                     yield m
@@ -932,7 +934,7 @@ class TicketTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ModerationError):  # missing bot permissions are explained
             await open_ticket(self.bot, guild, Member(2), "support", {})
 
-    async def test_close_ticket_logs_transcript_dms_and_deletes_the_channel(self):
+    async def test_close_ticket_logs_transcript_dms_and_locks_the_channel(self):
         from core.ticket_ui import close_ticket
         guild, Member, Chan = self._fakes()
         opener, staff = Member(2), Member(9)
@@ -943,8 +945,9 @@ class TicketTests(unittest.IsolatedAsyncioTestCase):
         chan = Chan(500, "support-0001", msgs); guild.chans[500] = chan
         await self.db.set_setting(1, "ticket.log", 888)
         t = await self._new(); await self.tickets.attach_channel(t.id, 500); t.channel_id = 500
-        await close_ticket(self.bot, guild, t, staff, "solved", delay=0)
-        self.assertTrue(chan.deleted)
+        await close_ticket(self.bot, guild, t, staff, "solved")
+        self.assertFalse(getattr(chan, "deleted", False))  # closing no longer deletes
+        self.assertIn("overwrites", chan.locked)
         self.assertEqual((await self.tickets.get(t.id)).status, "closed")
         call = self.bot.modlog.send.await_args
         self.assertEqual(call.kwargs["channel_id"], 888)
@@ -955,7 +958,7 @@ class TicketTests(unittest.IsolatedAsyncioTestCase):
         uid, dm = self.dms[0]
         self.assertEqual(uid, 2); self.assertIn("file", dm); self.assertEqual(dm["embed"].author.name, "Sample")
         with self.assertRaises(ModerationError):  # second close attempt
-            await close_ticket(self.bot, guild, t, staff, None, delay=0)
+            await close_ticket(self.bot, guild, t, staff, None)
 
     async def test_close_ticket_survives_a_missing_channel_and_closed_dms(self):
         from core.ticket_ui import close_ticket
@@ -965,7 +968,7 @@ class TicketTests(unittest.IsolatedAsyncioTestCase):
         async def closed_dms(**kw): raise discord.Forbidden(SimpleNamespace(status=403, reason="x"), "closed")
         opener.send = closed_dms
         t = await self._new()  # never got a channel
-        await close_ticket(self.bot, guild, t, Member(9), None, delay=0)
+        await close_ticket(self.bot, guild, t, Member(9), None)
         self.assertEqual((await self.tickets.get(t.id)).status, "closed")
 
 

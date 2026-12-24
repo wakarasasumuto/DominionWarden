@@ -14,7 +14,7 @@ from discord.ext import commands
 
 from core.checks import ensure_channel_permissions, require_permission
 from core.errors import ModerationError
-from core.ticket_ui import ClaimButton, CloseButton, OpenButton, close_ticket, panel_view
+from core.ticket_ui import ClaimButton, CloseButton, DeleteButton, OpenButton, close_ticket, panel_view
 from core.tickets import SETTING_CATEGORY, SETTING_LOG, TICKET_TYPES, type_setting
 from utils import embeds
 from utils.duration import format_duration
@@ -42,10 +42,10 @@ class TicketCog(commands.GroupCog, name="ticket", description="Tickets"):
         super().__init__()
 
     async def cog_load(self) -> None:
-        self.bot.add_dynamic_items(OpenButton, ClaimButton, CloseButton)
+        self.bot.add_dynamic_items(OpenButton, ClaimButton, CloseButton, DeleteButton)
 
     async def cog_unload(self) -> None:
-        self.bot.remove_dynamic_items(OpenButton, ClaimButton, CloseButton)
+        self.bot.remove_dynamic_items(OpenButton, ClaimButton, CloseButton, DeleteButton)
 
     # ── panel ────────────────────────────────────────────────────────
     @app_commands.command(name="panel", description="Post the ticket panel with the buttons members use to open tickets")
@@ -154,7 +154,7 @@ class TicketCog(commands.GroupCog, name="ticket", description="Tickets"):
             raise ModerationError("I couldn't find that ticket.")
         if ticket.status != "open":
             raise ModerationError(f"Ticket {ticket.code} is already closed.")
-        await respond(interaction, embed=embeds.success_embed(f"Closing ticket {ticket.code}. The channel will be deleted shortly.", title="Ticket closing"))
+        await respond(interaction, embed=embeds.success_embed(f"Closing ticket {ticket.code}. The channel will be locked.", title="Ticket closing"))
         await close_ticket(self.bot, guild, ticket, interaction.user, reason or "Force-closed by staff")
 
     # ── configuration ────────────────────────────────────────────────

@@ -112,7 +112,6 @@ FEEDBACK_REMIND_INTERVAL_SECONDS = 5 * 24 * 60 * 60  # at most one reminder per 
 
 # Tickets
 TICKET_MAX_OPEN = 3  # open tickets one member may have at the same time
-TICKET_CLOSE_DELAY_SECONDS = 5  # pause between "closing" and deleting the channel
 
 # Discord hard limits
 MAX_TIMEOUT_SECONDS = 28 * 24 * 60 * 60

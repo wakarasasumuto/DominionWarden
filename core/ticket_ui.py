@@ -12,7 +12,6 @@ All buttons are *dynamic items*, so they keep working after a bot restart.
 """
 from __future__ import annotations
 
-import asyncio
 import io
 import logging
 import re
@@ -21,7 +20,7 @@ from typing import TYPE_CHECKING, cast
 
 import discord
 
-from config import TICKET_CLOSE_DELAY_SECONDS, TICKET_MAX_OPEN
+from config import TICKET_MAX_OPEN
 from core.actions import resolve_user
 from core.checks import ensure_bot_permissions
 from core.errors import ModerationError
@@ -334,7 +333,7 @@ class CloseModal(discord.ui.Modal):
         if member.id != ticket.user_id and not await is_staff(bot, member, ticket):  # permissions may have changed
             raise ModerationError("Only the ticket owner or the team can close this ticket.")
         await interaction.response.defer(ephemeral=True)
-        await respond(interaction, embed=embeds.success_embed(f"Closing ticket {ticket.code}. The channel will be deleted shortly.", title="Ticket closing"))
+        await respond(interaction, embed=embeds.success_embed(f"Closing ticket {ticket.code}. The channel will be locked.", title="Ticket closing"))
         await close_ticket(bot, guild, ticket, member, self.reason.value.strip() or None)
 
     async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
@@ -364,9 +363,8 @@ async def build_transcript(channel: discord.TextChannel, ticket: Ticket) -> tupl
 
 async def close_ticket(
     bot: "ModBot", guild: discord.Guild, ticket: Ticket, closer: discord.abc.User, reason: str | None,
-    *, delay: float = TICKET_CLOSE_DELAY_SECONDS,
 ) -> None:
-    """Mark the ticket closed, log + DM the transcript, then delete the channel."""
+    """Mark the ticket closed, log + DM the transcript, then lock the channel (staff delete it later)."""
     if not await bot.tickets.close(ticket.id, closer.id, reason):
         raise ModerationError("This ticket is already being closed.")
     ticket.status, ticket.closed_by, ticket.close_reason = "closed", closer.id, reason
@@ -403,12 +401,75 @@ async def close_ticket(
             log.info("Could not DM the transcript of ticket %s to %s", ticket.code, ticket.user_id)
 
     if isinstance(channel, discord.TextChannel):
+        note = f"Ticket closed by {closer.mention}."
         try:
-            await channel.send(embed=embeds.info_embed(f"Ticket closed by {closer.mention}. This channel will be deleted in {int(delay)} seconds."))
+            await lock_channel(channel, guild, reason=f"Ticket {ticket.code} closed by {closer} ({closer.id})")
+            note += " The channel is locked. Staff can delete it with the button below."
         except discord.HTTPException:
-            pass
-        await asyncio.sleep(delay)
+            log.warning("Could not lock the channel of ticket %s", ticket.code, exc_info=True)
+            note += " I couldn't lock the channel: please check that I have the Manage Roles permission."
         try:
-            await channel.delete(reason=f"Ticket {ticket.code} closed by {closer} ({closer.id})")
+            await channel.send(embed=embeds.info_embed(note), view=delete_view(ticket.id))
         except discord.HTTPException:
-            log.warning("Could not delete the channel of ticket %s", ticket.code, exc_info=True)
+            log.warning("Could not post the delete button of ticket %s", ticket.code, exc_info=True)
+
+
+async def lock_channel(channel: discord.TextChannel, guild: discord.Guild, *, reason: str) -> None:
+    """Stop everyone who has an entry on the channel from writing; they can still read it."""
+    overwrites = dict(channel.overwrites)
+    for target, overwrite in overwrites.items():
+        if target != guild.me:
+            overwrite.update(
+                send_messages=False, send_messages_in_threads=False, create_public_threads=False,
+                create_private_threads=False, add_reactions=False,
+            )
+    await channel.edit(overwrites=overwrites, reason=reason)
+
+
+def delete_view(ticket_id: int) -> discord.ui.View:
+    view = discord.ui.View(timeout=None)
+    view.add_item(DeleteButton(ticket_id))
+    return view
+
+
+class DeleteButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ticket:delete:(?P<id>[0-9]+)"):
+    def __init__(self, ticket_id: int) -> None:
+        super().__init__(
+            discord.ui.Button(label="Delete", style=discord.ButtonStyle.danger, custom_id=f"ticket:delete:{ticket_id}")
+        )
+        self.ticket_id = ticket_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction: discord.Interaction, item: discord.ui.Button, match: re.Match[str], /) -> "DeleteButton":
+        return cls(int(match["id"]))
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        bot = _bot(interaction)
+        guild, member = interaction.guild, interaction.user
+        if guild is None or not isinstance(member, discord.Member):
+            raise ModerationError("This only works inside the server.")
+        ticket = await bot.tickets.get(self.ticket_id)
+        if ticket is None or ticket.guild_id != guild.id or ticket.channel_id != interaction.channel_id:
+            raise ModerationError("That ticket no longer exists.")
+        if ticket.status != "closed":
+            raise ModerationError("Close the ticket before deleting it.")
+        if not await is_staff(bot, member, ticket):
+            raise ModerationError("Only the team can delete tickets.")
+        await respond(interaction, embed=embeds.success_embed(f"Deleting ticket {ticket.code}."))
+        channel = guild.get_channel(ticket.channel_id)
+        if channel is None:
+            return
+        try:
+            await channel.delete(reason=f"Ticket {ticket.code} deleted by {member} ({member.id})")
+        except discord.HTTPException:
+            raise ModerationError("I couldn't delete the channel. Please check my Manage Channels permission.")
+        await _log_to_ticket_channel(
+            bot, guild,
+            embeds.event_embed(
+                f"Ticket {ticket.code} deleted", color=embeds.COLORS["config"], actor=member,
+                fields=[("Type", ticket.label, True), ("Opened by", embeds.mention(ticket.user_id), True)],
+            ),
+        )
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
+        await component_error(interaction, error)
