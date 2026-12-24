@@ -111,6 +111,7 @@ FEEDBACK_REMIND_UNTIL_DAYS = 7  # ... and posts older than this are shown as "ol
 FEEDBACK_REMIND_INTERVAL_SECONDS = 5 * 24 * 60 * 60  # at most one reminder per channel in this time
 
 # Tickets
+TICKET_DELETE_AFTER_SECONDS = 7 * 86400  # closed ticket channels are removed after this
 TICKET_MAX_OPEN = 3  # open tickets one member may have at the same time
 
 # Discord hard limits

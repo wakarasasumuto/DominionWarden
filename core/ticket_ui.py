@@ -99,6 +99,14 @@ async def open_ticket(bot: "ModBot", guild: discord.Guild, member: discord.Membe
         raise ModerationError("Your ticket is already being created.")
     bot.tickets.opening.add(key)
     try:
+        for old in await bot.tickets.closed_with_channel(guild.id, user_id=member.id):
+            if guild.get_channel(old.channel_id) is None:  # already gone
+                await bot.tickets.release_channel(old.id)
+                continue
+            raise ModerationError(
+                f"Your ticket <#{old.channel_id}> is closed but not deleted yet. "
+                "Ask the team to reopen or delete it before opening a new one."
+            )
         ticket = await bot.tickets.create(
             guild_id=guild.id, user_id=member.id, type=kind, answers=answers, max_open=TICKET_MAX_OPEN
         )
@@ -404,7 +412,7 @@ async def close_ticket(
         note = f"Ticket closed by {closer.mention}."
         try:
             await lock_channel(channel, guild, reason=f"Ticket {ticket.code} closed by {closer} ({closer.id})")
-            note += " The channel is locked. Staff can delete it with the button below."
+            note += " The channel is locked. Staff can reopen or delete it below; it is deleted automatically after 7 days."
         except discord.HTTPException:
             log.warning("Could not lock the channel of ticket %s", ticket.code, exc_info=True)
             note += " I couldn't lock the channel: please check that I have the Manage Roles permission."
@@ -428,6 +436,7 @@ async def lock_channel(channel: discord.TextChannel, guild: discord.Guild, *, re
 
 def delete_view(ticket_id: int) -> discord.ui.View:
     view = discord.ui.View(timeout=None)
+    view.add_item(ReopenButton(ticket_id))
     view.add_item(DeleteButton(ticket_id))
     return view
 
@@ -463,10 +472,78 @@ class DeleteButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ticket:
             await channel.delete(reason=f"Ticket {ticket.code} deleted by {member} ({member.id})")
         except discord.HTTPException:
             raise ModerationError("I couldn't delete the channel. Please check my Manage Channels permission.")
+        await bot.tickets.release_channel(ticket.id)
         await _log_to_ticket_channel(
             bot, guild,
             embeds.event_embed(
                 f"Ticket {ticket.code} deleted", color=embeds.COLORS["config"], actor=member,
+                fields=[("Type", ticket.label, True), ("Opened by", embeds.mention(ticket.user_id), True)],
+            ),
+        )
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
+        await component_error(interaction, error)
+
+
+async def unlock_channel(channel: discord.TextChannel, guild: discord.Guild, *, reason: str) -> None:
+    """Undo ``lock_channel``."""
+    overwrites = dict(channel.overwrites)
+    for target, overwrite in overwrites.items():
+        if target == guild.me:
+            continue
+        overwrite.update(
+            send_messages=None if target == guild.default_role else True, send_messages_in_threads=None,
+            create_public_threads=None, create_private_threads=None, add_reactions=None,
+        )
+    await channel.edit(overwrites=overwrites, reason=reason)
+
+
+class ReopenButton(discord.ui.DynamicItem[discord.ui.Button], template=r"ticket:reopen:(?P<id>[0-9]+)"):
+    def __init__(self, ticket_id: int) -> None:
+        super().__init__(
+            discord.ui.Button(label="Reopen", style=discord.ButtonStyle.success, custom_id=f"ticket:reopen:{ticket_id}")
+        )
+        self.ticket_id = ticket_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction: discord.Interaction, item: discord.ui.Button, match: re.Match[str], /) -> "ReopenButton":
+        return cls(int(match["id"]))
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        bot = _bot(interaction)
+        guild, member = interaction.guild, interaction.user
+        if guild is None or not isinstance(member, discord.Member):
+            raise ModerationError("This only works inside the server.")
+        ticket = await bot.tickets.get(self.ticket_id)
+        if ticket is None or ticket.guild_id != guild.id or ticket.channel_id != interaction.channel_id:
+            raise ModerationError("That ticket no longer exists.")
+        if not await is_staff(bot, member, ticket):
+            raise ModerationError("Only the team can reopen tickets.")
+        channel = guild.get_channel(ticket.channel_id)
+        if channel is None:
+            raise ModerationError("The ticket channel no longer exists.")
+        await interaction.response.defer(ephemeral=True)
+        try:
+            await unlock_channel(channel, guild, reason=f"Ticket {ticket.code} reopened by {member} ({member.id})")
+        except discord.HTTPException:
+            raise ModerationError("I couldn't unlock the channel. Please check my Manage Roles permission.")
+        if not await bot.tickets.reopen(ticket.id):
+            raise ModerationError("This ticket is already open.")
+        try:
+            await interaction.message.edit(view=None)
+        except discord.HTTPException:
+            pass
+        await channel.send(
+            content=f"<@{ticket.user_id}>",
+            embed=embeds.info_embed(f"Ticket reopened by {member.mention}."),
+            view=ticket_view(ticket.id, claimed=ticket.claimed_by is not None),
+            allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=ticket.user_id)]),
+        )
+        await respond(interaction, embed=embeds.success_embed(f"Ticket {ticket.code} reopened."))
+        await _log_to_ticket_channel(
+            bot, guild,
+            embeds.event_embed(
+                f"Ticket {ticket.code} reopened", color=embeds.COLORS["success"], actor=member,
                 fields=[("Type", ticket.label, True), ("Opened by", embeds.mention(ticket.user_id), True)],
             ),
         )

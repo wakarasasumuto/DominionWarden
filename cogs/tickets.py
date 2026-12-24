@@ -6,15 +6,17 @@ working after a restart.
 from __future__ import annotations
 
 import logging
+import time
 from typing import TYPE_CHECKING, Optional
 
 import discord
 from discord import app_commands
-from discord.ext import commands
+from discord.ext import commands, tasks
 
+from config import TICKET_DELETE_AFTER_SECONDS
 from core.checks import ensure_channel_permissions, require_permission
 from core.errors import ModerationError
-from core.ticket_ui import ClaimButton, CloseButton, DeleteButton, OpenButton, close_ticket, panel_view
+from core.ticket_ui import ClaimButton, CloseButton, DeleteButton, OpenButton, ReopenButton, close_ticket, panel_view
 from core.tickets import SETTING_CATEGORY, SETTING_LOG, TICKET_TYPES, type_setting
 from utils import embeds
 from utils.duration import format_duration
@@ -42,10 +44,36 @@ class TicketCog(commands.GroupCog, name="ticket", description="Tickets"):
         super().__init__()
 
     async def cog_load(self) -> None:
-        self.bot.add_dynamic_items(OpenButton, ClaimButton, CloseButton, DeleteButton)
+        self.bot.add_dynamic_items(OpenButton, ClaimButton, CloseButton, DeleteButton, ReopenButton)
+        self.delete_old_tickets.start()
 
     async def cog_unload(self) -> None:
-        self.bot.remove_dynamic_items(OpenButton, ClaimButton, CloseButton, DeleteButton)
+        self.delete_old_tickets.cancel()
+        self.bot.remove_dynamic_items(OpenButton, ClaimButton, CloseButton, DeleteButton, ReopenButton)
+
+    # ── auto delete ──────────────────────────────────────────────────
+    @tasks.loop(hours=1)
+    async def delete_old_tickets(self) -> None:
+        cutoff = int(time.time()) - TICKET_DELETE_AFTER_SECONDS
+        for guild in self.bot.guilds:
+            try:
+                for ticket in await self.bot.tickets.closed_with_channel(guild.id):
+                    channel = guild.get_channel(ticket.channel_id)
+                    if channel is not None:
+                        if ticket.closed_at is None or ticket.closed_at > cutoff:
+                            continue
+                        try:
+                            await channel.delete(reason=f"Ticket {ticket.code} was closed 7 days ago")
+                        except discord.HTTPException:
+                            log.warning("Could not auto-delete ticket %s", ticket.code, exc_info=True)
+                            continue
+                    await self.bot.tickets.release_channel(ticket.id)
+            except Exception:
+                log.exception("Auto-deleting closed tickets failed")
+
+    @delete_old_tickets.before_loop
+    async def _before_delete_old_tickets(self) -> None:
+        await self.bot.wait_until_ready()
 
     # ── panel ────────────────────────────────────────────────────────
     @app_commands.command(name="panel", description="Post the ticket panel with the buttons members use to open tickets")
@@ -270,10 +298,14 @@ class TicketCog(commands.GroupCog, name="ticket", description="Tickets"):
         """A ticket channel deleted by hand must not stay 'open' (it would count against the member's limit)."""
         try:
             ticket = await self.bot.tickets.by_channel(channel.id)
-            if ticket is None or ticket.status != "open":
+            if ticket is None:
+                return
+            if ticket.status != "open":
+                await self.bot.tickets.release_channel(ticket.id)
                 return
             if not await self.bot.tickets.close(ticket.id, self.bot.user.id, "Channel was deleted"):  # type: ignore[union-attr]
                 return
+            await self.bot.tickets.release_channel(ticket.id)
             log_id = await self.bot.db.get_setting(channel.guild.id, SETTING_LOG)
             if log_id:
                 await self.bot.modlog.send(

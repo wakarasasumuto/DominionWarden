@@ -237,6 +237,27 @@ class TicketService:
         )
         return changed > 0
 
+    async def reopen(self, ticket_id: int) -> bool:
+        """True if this call reopened a closed ticket whose channel still exists."""
+        changed = await self.db.execute(
+            "UPDATE tickets SET status = 'open', closed_at = NULL, closed_by = NULL, close_reason = NULL "
+            "WHERE id = ? AND status = 'closed' AND channel_id IS NOT NULL",
+            (ticket_id,),
+        )
+        return changed > 0
+
+    async def release_channel(self, ticket_id: int) -> None:
+        """Forget the channel of a closed ticket once it has been deleted."""
+        await self.db.execute("UPDATE tickets SET channel_id = NULL WHERE id = ? AND status = 'closed'", (ticket_id,))
+
+    async def closed_with_channel(self, guild_id: int, *, user_id: int | None = None) -> list[Ticket]:
+        sql = "SELECT * FROM tickets WHERE guild_id = ? AND status = 'closed' AND channel_id IS NOT NULL"
+        params: list[Any] = [guild_id]
+        if user_id is not None:
+            sql += " AND user_id = ?"
+            params.append(user_id)
+        return [Ticket.from_row(r) for r in await self.db.fetchall(sql, params)]
+
     # ── statistics ───────────────────────────────────────────────────
     async def stats(self, guild_id: int) -> dict[str, Any]:
         now = int(time.time())
